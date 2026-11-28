@@ -78,7 +78,7 @@ void *ext; // extension context; layout unchanged
 
 runner 挂接任务后，READY/WAIT 状态通过 `task->ext = node` 建立反向关联；RUNNING 时暂时恢复 `task->ext = NULL`。只有 WAIT 状态额外安装 `task->fn = resume_hook`，READY/RUNNING 始终保留原 fn。
 
-`ext` 作为通用扩展槽使用；首版只有 runner 扩展。已被其他扩展占用或已经属于 runner 的任务不得重复挂接。因此 add 可用 `ext` 排除 READY/WAIT 重复，用 `cc_task_current()` 排除 RUNNING 重复，无需遍历 READY 链。
+`ext` 作为通用扩展槽使用；首版只有 runner 扩展。调用方必须保证 task 未重复挂接：同次创建的参数不得重复，也不得把已属于其他 runner 的 task 再次 add。库只保留 ext/current 等基本检查，不完整检测 await/trans 链中的重复所有权。
 
 ### 3.2 node
 

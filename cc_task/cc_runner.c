@@ -3,6 +3,7 @@
 #include "cc_helper.h"
 #include "cc_task.h"
 #include "cc_list.h"
+#include "cc_types.h"
 
 #include <stdarg.h>
 
@@ -338,64 +339,64 @@ static CC_NORETURN void _runner_bug(const char *what)
 
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx);
 
-static cc_tr_e _runner_result(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
+static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
-    runner_ctx_t *ctx = _runner_ctx(runner);
+    runner_ctx_t *ctx  = _runner_ctx(runner);
     cc_task_t *current = cc_task_current();
 
-    if (ret == cc_tr_error)
+    node->task = current; // track latest task on task chain
+    CC_PORT_SET_CURRENT_TASK(runner);
+
+    switch (ret)
     {
+    case cc_tr_yield:
+    case cc_tr_wait:
+        if (CC_UNLIKELY(current == CC_NULL || current == runner || current->ext != CC_NULL))
+        {
+            _runner_bug("cc_runner: invalid continuation");
+        }
+
+        if (ret == cc_tr_wait)
+        {
+            node->original_fn = (cc_tconv_func)current->fn;
+            node->state       = run_state_wait;
+            current->fn       = (void (*)(void))_resume_hook;
+            current->ext      = node;
+        }
+        else _ready_push(runner, node);
+
+        return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
+
+    case cc_tr_end:
+        if (CC_UNLIKELY(current != CC_NULL || ctx->alive == 0))
+        {
+            _runner_bug("cc_runner: invalid end state");
+        }
+
+        ctx->alive--;
+        _retire_node(node);
+
+        if (ctx->alive == 0) // all end
+        {
+            return cc_task_end(runner);
+        }
+        else return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
+
+    case cc_tr_error:
         if (CC_UNLIKELY(current == CC_NULL || current->ext != CC_NULL))
         {
             _runner_bug("cc_runner: invalid error continuation");
         }
-        node->task = current;
+
         _ready_push(runner, node);
-        CC_PORT_SET_CURRENT_TASK(runner);
-        return ret;
-    }
+        return cc_tr_error;
 
-    if (current == CC_NULL)
-    {
-        if (CC_UNLIKELY(ret != cc_tr_end || ctx->alive == 0))
-        {
-            _runner_bug("cc_runner: invalid end state");
-        }
-        ctx->alive--;
-        _retire_node(node);
-        if (ctx->alive == 0)
-        {
-            return cc_task_end(runner);
-        }
-        CC_PORT_SET_CURRENT_TASK(runner);
-        return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
-    }
-
-    if (CC_UNLIKELY(ret == cc_tr_end || ret == cc_tr_trans || current == runner ||
-                    current->ext != CC_NULL))
-    {
+    case cc_tr_trans:
         _runner_bug("cc_runner: invalid continuation");
-    }
 
-    node->task = current;
-    if (ret == cc_tr_yield)
-    {
-        _ready_push(runner, node);
-    }
-    else if (ret == cc_tr_wait)
-    {
-        node->original_fn = (cc_tconv_func)current->fn;
-        node->state = run_state_wait;
-        current->fn = (void (*)(void))_resume_hook;
-        current->ext = node;
-    }
-    else
-    {
+    default:
         _runner_bug("cc_runner: invalid task result");
     }
-
-    CC_PORT_SET_CURRENT_TASK(runner);
-    return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
 }
 
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
@@ -408,23 +409,25 @@ static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
     }
 
     cc_task_t *runner = node->runner;
-    cc_tconv_func fn = node->original_fn;
-    task->fn = (void (*)(void))fn;
-    task->ext = CC_NULL;
-    node->state = run_state_running;
+    cc_tconv_func fn  = node->original_fn;
 
+    task->fn  = (void (*)(void))fn;
+    task->ext = CC_NULL;
+
+    node->state = run_state_running;
     cc_tr_e ret = cc_task_call(task, task, task->ctx);
-    return _runner_result(runner, node, ret);
+    return _post_run_task(runner, node, ret);
 }
 
 static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 {
     CC_UNUSED(_);
     runner_ctx_t *ctx = (runner_ctx_t *)ctx_mem;
-    if (ctx->alive == 0)
+    if (CC_UNLIKELY(ctx->alive == 0))
     {
         return cc_task_end(runner);
     }
+
     if (cc_list_is_empty(&ctx->ready, link))
     {
         CC_PORT_SET_CURRENT_TASK(runner);
@@ -432,13 +435,14 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
     }
 
     run_node_t *node = _list_pop(&ctx->ready);
-    cc_task_t *task = node->task;
+    cc_task_t *task  = node->task;
     if (CC_UNLIKELY(task->ext != node))
     {
         _runner_bug("cc_runner: invalid ready node");
     }
-    task->ext = CC_NULL;
+
+    task->ext   = CC_NULL;
     node->state = run_state_running;
     cc_tr_e ret = cc_task_call(task, task, task->ctx);
-    return _runner_result(runner, node, ret);
+    return _post_run_task(runner, node, ret);
 }

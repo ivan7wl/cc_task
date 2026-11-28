@@ -18,8 +18,8 @@ extern "C" {
 cc_size cc_runner_size(int n);
 
 /** Initialize a retained runner on mem, with n variadic tasks.
- *  size must be >= cc_runner_size(n). Input task pointers must be distinct.
- *  Return NULL on failure. */
+ *  size must be >= cc_runner_size(n). Input tasks must be distinct and not
+ *  already managed by a runner. Return NULL on failure. */
 cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
 
 /** Array form of cc_runner_init_n(). Return NULL on failure. */
@@ -28,7 +28,7 @@ cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tas
 #if CC_CFG_USE_MALLOC
 
 /** Return a runner with n variadic tasks, or NULL on failure.
- *  Input task pointers must be distinct. */
+ *  Input tasks must be distinct and not already managed by a runner. */
 cc_task_t *cc_runner_new_n(int n, ...);
 
 /** Array form of cc_runner_new_n(). Return NULL on failure. */
@@ -37,7 +37,8 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 /** Convenience wrapper of cc_runner_new_n() for a variadic task list */
 #define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
 
-/** Add a task into runner. Return CC_FALSE on failure. */
+/** Add a task into runner. Return CC_FALSE on failure.
+ *  Input task must not already managed by any runner. */
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 #endif // CC_CFG_USE_MALLOC
