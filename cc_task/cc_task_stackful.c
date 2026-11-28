@@ -476,4 +476,3 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t)
 }
 
 #endif // CC_CFG_TASK_STACKFUL
-

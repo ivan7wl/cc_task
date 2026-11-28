@@ -122,7 +122,7 @@ typedef struct cc_runner_ctx_t
 {
     cc_run_list_t ready; // standalone shadow head
     cc_run_list_t free;  // 可复用的内联 node
-    cc_u32 alive;
+    cc_u16 alive;
     cc_u16 capacity;    // nodes[] 的原始内联容量
     cc_run_node_t nodes[];
 } cc_runner_ctx_t;
@@ -228,7 +228,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 3. 设置 node.task = task、node.runner = runner，task.fn 保持原样；
 4. 将 node 加入 READY 尾部并设置 task.ext = node，最后 alive++。
 
-任一失败不得修改 task/runner。若由组内任务调用 add，当前 runner 会在返回后继续看到新节点；若由外部在 runner WAIT 时调用，调用方随后 resume runner。
+任一失败不得修改 task/runner。`alive` 使用 `cc_u16`，达到 65535 后 add 返回失败，避免自增溢出。若由组内任务调用 add，当前 runner 会在返回后继续看到新节点；若由外部在 runner WAIT 时调用，调用方随后 resume runner。
 
 add 的 node 同样参与 await/trans/nested-runner current 迁移，因此其生命周期跟随整条逻辑任务链，而不是仅跟随最初传入的 task 指针。只有该 current 链最终 end 时才 alive-- 并 retire node。
 

@@ -117,13 +117,13 @@ CC_INLINE cc_uintptr cc_task_ret(void)
 }
 
 /** Return CC_TRUE if t ended; do not pass an auto-freed task. */
-CC_INLINE cc_bool cc_task_ended(cc_task_t *t)
+CC_INLINE cc_bool cc_task_ended(const cc_task_t *t)
 {
     return (t->lc == CC_LC_DONE) ? CC_TRUE : CC_FALSE;
 }
 
 /** Return CC_TRUE if abort was requested for t. */
-CC_INLINE cc_bool cc_task_aborted(cc_task_t *t)
+CC_INLINE cc_bool cc_task_aborted(const cc_task_t *t)
 {
     return (t->flags & cc_tf_abort) ? CC_TRUE : CC_FALSE;
 }

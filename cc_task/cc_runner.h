@@ -34,10 +34,8 @@ cc_task_t *cc_runner_new_n(int n, ...);
 /** Array form of cc_runner_new_n(). Return NULL on failure. */
 cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 
-#if !defined(__cplusplus)
 /** Convenience wrapper of cc_runner_new_n() for a variadic task list */
 #define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
-#endif
 
 /** Add a task into runner. Return CC_FALSE on failure. */
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);

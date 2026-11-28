@@ -31,7 +31,7 @@ static cc_task_t *_cc_task_init(cc_task_t *t, cc_size n, cc_task_func blk, cc_tf
     t->ctx_size = (cc_u16)n;
     t->flags    = flags;
 
-    cc_blk_t *src = (cc_blk_t *)(void *)blk;
+    const cc_blk_t *src = (const cc_blk_t *)(void *)blk;
     t->fn    = src->invoke; // the invoke slot, read by the block call
     t->ext   = CC_NULL;
     CC_LC_INIT(t->lc);
@@ -127,7 +127,7 @@ cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk)
         return cc_tr_error; // stackful, or ctx does not fit: leave the task untouched
     }
 
-    cc_blk_t *src = (cc_blk_t *)(void *)blk;
+    const cc_blk_t *src = (const cc_blk_t *)(void *)blk;
     t->fn     = src->invoke;
     t->flags &= cc_tf_retain; // preserve ownership and parent link, clear the old abort
     CC_LC_INIT(t->lc);
