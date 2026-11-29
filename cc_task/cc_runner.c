@@ -338,10 +338,76 @@ static CC_NORETURN void _runner_bug(const char *what)
 }
 
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx);
+static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret);
+
+// An external wake can enter a descendant without first detaching this runner
+// from its owner. Take ownership back before the runner can end or be requeued.
+static run_node_t *_detach_from_owner(cc_task_t *runner)
+{
+    run_node_t *node = (run_node_t *)runner->ext;
+    if (node == CC_NULL)
+    {
+        return CC_NULL;
+    }
+    if (CC_UNLIKELY(node->task != runner || node->runner == CC_NULL))
+    {
+        _runner_bug("cc_runner: invalid owner node");
+    }
+
+    if (node->state == run_state_ready)
+    {
+        cc_list_del(node, link);
+    }
+    else if (node->state == run_state_wait)
+    {
+        if (CC_UNLIKELY(runner->fn != (void (*)(void))_resume_hook || node->original_fn == CC_NULL))
+        {
+            _runner_bug("cc_runner: invalid owner hook");
+        }
+        runner->fn = (void (*)(void))node->original_fn;
+    }
+    else
+    {
+        _runner_bug("cc_runner: invalid owner state");
+    }
+
+    runner->ext      = CC_NULL;
+    node->original_fn = CC_NULL;
+    node->state      = run_state_running;
+    return node;
+}
+
+static cc_tr_e _owner_post(run_node_t *owner, cc_tr_e ret)
+{
+    return owner != CC_NULL ? _post_run_task(owner->runner, owner, ret) : ret;
+}
+
+static cc_tr_e _end_runner(cc_task_t *runner, run_node_t *owner)
+{
+    cc_task_t *parent = runner->next;
+    if (owner != CC_NULL && parent != CC_NULL)
+    {
+        if (CC_UNLIKELY(parent->ext != CC_NULL || parent->fn == CC_NULL))
+        {
+            _runner_bug("cc_runner: invalid end continuation");
+        }
+
+        owner->task        = parent;
+        owner->original_fn = (cc_tconv_func)parent->fn;
+        owner->state       = run_state_wait;
+        parent->fn         = (void (*)(void))_resume_hook;
+        parent->ext        = owner;
+        return cc_task_end(runner);
+    }
+
+    cc_tr_e ret = cc_task_end(runner);
+    return _owner_post(owner, ret);
+}
 
 static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
     runner_ctx_t *ctx  = _runner_ctx(runner);
+    run_node_t *owner  = _detach_from_owner(runner);
     cc_task_t *current = cc_task_current();
 
     node->task = current; // track latest task on task chain
@@ -365,7 +431,7 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         }
         else _ready_push(runner, node);
 
-        return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
+        return _owner_post(owner, cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield);
 
     case cc_tr_end:
         if (CC_UNLIKELY(current != CC_NULL || ctx->alive == 0))
@@ -378,9 +444,9 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 
         if (ctx->alive == 0) // all end
         {
-            return cc_task_end(runner);
+            return _end_runner(runner, owner);
         }
-        else return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
+        else return _owner_post(owner, cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield);
 
     case cc_tr_error:
         if (CC_UNLIKELY(current == CC_NULL || current->ext != CC_NULL))
@@ -389,7 +455,7 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         }
 
         _ready_push(runner, node);
-        return cc_tr_error;
+        return _owner_post(owner, cc_tr_error);
 
     case cc_tr_trans:
         _runner_bug("cc_runner: invalid continuation");
@@ -425,7 +491,7 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
     runner_ctx_t *ctx = (runner_ctx_t *)ctx_mem;
     if (CC_UNLIKELY(ctx->alive == 0))
     {
-        return cc_task_end(runner);
+        _runner_bug("cc_runner: ended body resumed");
     }
 
     if (cc_list_is_empty(&ctx->ready, link))

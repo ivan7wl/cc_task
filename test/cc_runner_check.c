@@ -212,6 +212,104 @@ static void test_nested_runner(void)
     expect_trace("aabABN");
 }
 
+static cc_tr_e nested_wait_parent(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('p');
+    g_child = cc_tconv_new(wait_b, CC_NULL, 0);
+    g_inner = cc_runner_new(g_child);
+    CC_AWAIT(t, g_inner);
+    mark('q');
+    CC_YIELD(t);
+    mark('r');
+    CC_END(t, 0xD4);
+}
+
+static void test_nested_wait_end(void)
+{
+    reset_trace();
+    cc_task_t *outer = cc_runner_new(cc_tconv_new(nested_wait_parent, CC_NULL, 0));
+    CHECK(outer != CC_NULL);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("px");
+
+    cur = g_child;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    expect_trace("pxyq");
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    expect_trace("pxyqr");
+}
+
+static void test_nested_direct_child_wait_end(void)
+{
+    reset_trace();
+    g_child = cc_tconv_new(wait_b, CC_NULL, 0);
+    cc_task_t *inner = cc_runner_new(g_child);
+    cc_task_t *outer = cc_runner_new(inner);
+    CHECK(g_child != CC_NULL && inner != CC_NULL && outer != CC_NULL);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    cur = g_child;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    expect_trace("xy");
+}
+
+static cc_tr_e nested_yield_child(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('x');
+    CC_WAIT(t);
+    mark('y');
+    CC_YIELD(t);
+    mark('z');
+    CC_END(t, 0xD5);
+}
+
+static cc_tr_e nested_yield_peer(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('d');
+    CC_YIELD(t);
+    mark('D');
+    CC_END(t, 0xD6);
+}
+
+static cc_tr_e nested_yield_parent(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    g_child = cc_tconv_new(nested_yield_child, CC_NULL, 0);
+    g_inner = cc_runner_new(g_child, cc_tconv_new(nested_yield_peer, CC_NULL, 0));
+    CC_AWAIT(t, g_inner);
+    mark('q');
+    CC_END(t, 0xD7);
+}
+
+static void test_nested_wait_yield_current(void)
+{
+    reset_trace();
+    cc_task_t *outer = cc_runner_new(cc_tconv_new(nested_yield_parent, CC_NULL, 0));
+    CHECK(outer != CC_NULL);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    cur = g_child;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    expect_trace("xy");
+    CHECK(cur != g_inner); // inner remains owned by outer, not a detached current
+    while (cur != CC_NULL)
+    {
+        cc_task_resume(&cur);
+    }
+    expect_trace("xydzDq");
+}
+
 static cc_tr_e trans_source(cc_task_t *t, void *_, void *ctx)
 {
     CC_UNUSED(ctx);
@@ -472,6 +570,9 @@ int main(void)
     test_wait_wake();
     test_await_migration();
     test_nested_runner();
+    test_nested_wait_end();
+    test_nested_direct_child_wait_end();
+    test_nested_wait_yield_current();
     test_trans_detaches_source();
     test_add_reuses_inline_node();
     test_add_allocates_when_free_empty();
