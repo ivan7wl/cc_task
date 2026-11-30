@@ -38,7 +38,8 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 #define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
 
 /** Add a task into runner. Return CC_FALSE on failure.
- *  Input task must not already managed by any runner. */
+ *  Input task must not already managed by any runner.
+ *  A task added to an aborted runner is immediately marked for abort. */
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 #endif // CC_CFG_USE_MALLOC

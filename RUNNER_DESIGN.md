@@ -25,6 +25,7 @@ CC_AWAIT(t, runner);
 runner 内部维护：
 
 - 一条 READY 链，只包含当前可以运行的任务；
+- 一条 WAIT 链，记录等待外部恢复的任务；READY/WAIT/FREE 复用 `node.link`，RUNNING 时暂不上链；
 - `alive`，表示尚未返回 `cc_tr_end` 的组内任务数。
 
 组内任务返回：
@@ -45,6 +46,7 @@ runner 内部维护：
 - 组内任务支持 yield/wait/end，包括无栈和有栈任务。
 - WAIT 任务不在 READY 链中，resume runner 不会调度它。
 - WAIT 任务可由外部直接 resume；resume_hook 能找到 node 和 runner。
+- `cc_task_abort(runner)` 只标记 runner；下次进入 body 或 `_resume_hook` 时统一标记 READY/WAIT 成员，nested runner 在自身 body/hook 中继续传播。WAIT 成员仍由外部恢复后清理，不被 abort 主动调度。
 - 不改变 `cc_task_t` 的大小、ctx 偏移和 Blocks 调用布局。
 - 支持 Blocks 与 conventional 无栈任务。
 - 不改变原任务既有的 end/free 行为。
@@ -54,7 +56,7 @@ runner 内部维护：
 
 - 多线程调度或多核并行。
 - 对每个 child 分别 join 或取得已经结束的 child 返回值。
-- detach、后台任务、取消树和结构化异常聚合。
+- detach、后台任务、主动唤醒已 abort 的 WAIT 任务、取消外部事件注册和结构化异常聚合。
 
 首版只提供 **join-all**：`CC_AWAIT(parent, runner)` 等待整组结束。子任务结束值仍遵循现有 `cc_task_ret()` 的瞬态规则；若业务需要长期保存某个子任务结果，应由该子任务自身写入外部上下文。
 
@@ -121,6 +123,7 @@ node 只负责把原任务、原 fn 和所属 runner 关联起来。
 typedef struct cc_runner_ctx_t
 {
     cc_run_list_t ready; // standalone shadow head
+    cc_run_list_t wait;  // 等待外部 resume 的 node
     cc_run_list_t free;  // 可复用的内联 node
     cc_u16 alive;
     cc_u16 capacity;    // nodes[] 的原始内联容量
@@ -288,13 +291,13 @@ CC_TRANS(A, runner);
 3. 设置 `runner.next = up`，由 runner 在 alive 归 0 后恢复原调用链；
 4. 包装 A、B 并加入 READY 链。
 
-随后必须使用 `CC_TRANS(A, runner)`：它既保存 A 在创建点的续体，又把 owner 交给 runner。runner 第一次调用 A 的 original_fn 时，A 从 `CC_TRANS` 之后继续执行，B 也按 READY 链获得执行机会。
+随后必须使用 `CC_TRANS(A, runner)`：它既保存 A 在创建点的续体，又把执行权转交给 runner。runner 第一次调用 A 的 original_fn 时，A 从 `CC_TRANS` 之后继续执行，B 也按 READY 链获得执行机会。
 
 ```text
 创建前：P → A
 
 创建并 trans 后：
-owner → runner.next = P
+runner.next = P
           ├── A.next = NULL
           └── B.next = NULL
 
@@ -330,7 +333,7 @@ pop node
 
 ## 7. runner 调度步骤
 
-首版建议每次 owner resume runner 时最多推进一个 READY 任务：
+首版建议每次调用方 resume runner 时最多推进一个 READY 任务：
 
 1. 如果 `alive == 0`，结束 runner。
 2. 如果 READY 为空但 `alive > 0`，说明剩余任务都在 WAIT，runner 返回 `cc_tr_wait`。
@@ -342,7 +345,7 @@ pop node
    - READY 非空：返回 `cc_tr_yield`；
    - READY 为空：返回 `cc_tr_wait`。
 
-每次最多推进一个任务，可以避免若干任务持续 yield 时 runner 永不返回 owner。若后续需要一次 resume 推进一轮，可增加预算或初始队列快照，但不能无限循环。
+每次最多推进一个任务，可以避免若干任务持续 yield 时 runner 永不返回调用方。若后续需要一次 resume 推进一轮，可增加预算或初始队列快照，但不能无限循环。
 
 runner 调用返回前必须把当前任务槽恢复为 runner；组内任务 end 后 runner 的当前任务槽再由 runner end/await 协议更新。
 
@@ -450,7 +453,7 @@ READY 为空
 
 runner 调用现有 `cc_task_end(runner)`：
 
-- runner.next == NULL：作为根任务结束，owner 指针变为 NULL；
+- runner.next == NULL：作为根任务结束，current 指针变为 NULL；
 - runner.next == parent：释放 runner 并恢复 parent，从 `CC_AWAIT` 后继续。
 
 这直接复用现有 await 结束协议，不需要 runner.up、root node、children 或额外 join 状态。
@@ -521,7 +524,7 @@ B.next 仍指向 A。B 执行 cc_task_end 后会恢复 A；A 此时是 detach �
 
 ### 12.3 raw TRANS 与 current-chain 所有权
 
-普通 `cc_task_resume(&owner)` 本身只跟踪 current。A trans B 后，owner 变为 B；如果调用方没有另外保存 A，挂起的 A 同样会失去句柄并可能泄漏。Runner 沿用这一既有语义，不额外承诺回收所有脱离 current 链的 transfer source。
+普通 `cc_task_resume(&cur)` 本身只跟踪 current。A trans B 后，cur 变为 B；如果调用方没有另外保存 A，挂起的 A 同样会失去句柄并可能泄漏。Runner 沿用这一既有语义，不额外承诺回收所有脱离 current 链的 transfer source。
 
 因此 await/trans 可以使用相同的 detach/attach 迁移：
 
@@ -550,7 +553,7 @@ R1 node: A → R2 → A
                 └── R2 独立调度 C、D，alive 只统计 C、D
 ```
 
-因此嵌套 runner 不需要 owner 冒泡或特殊 continuation 类型；它复用同一套 detach/attach/current 迁移。实现只需允许 current 是另一个 runner，并确保其 ext 未被其他扩展占用。
+因此嵌套 runner 通过 `outer_node` 将结果冒泡到外层 runner，复用同一套 detach/attach/current 迁移，不需要特殊 continuation 类型。实现只需允许 current 是另一个 runner，并确保其 ext 未被其他扩展占用。
 
 ## 13. API 配置与错误处理
 
@@ -561,6 +564,7 @@ R1 node: A → R2 → A
 ```c
 cc_size cc_runner_size(int n);
 cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
+cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tasks[]);
 ```
 
 仅以下堆分配接口放在 `CC_CFG_USE_MALLOC=1` 下：
@@ -573,7 +577,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
     cc_runner_new_n(CC_NARG(__VA_ARGS__), __VA_ARGS__)
 ```
 
-`CC_CFG_USE_MALLOC=0` 时，runner body、resume_hook、size/init、READY 链和 alive 调度仍可完整使用，符合现有 init-only 构建方式。
+`CC_CFG_USE_MALLOC=0` 时，runner body、resume_hook、size/init、READY/WAIT 链、abort 和 alive 调度仍可完整使用，符合现有 init-only 构建方式。
 
 不需要新的 `CC_RUN` / `CC_JOIN` 宏；现有 `CC_AWAIT` 就是 join-all。
 
@@ -598,14 +602,20 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 - WAIT 外部唤醒发现 node/runner 已失效；
 - 组内任务结束后仍有未取消的外部唤醒注册。
 
+### 13.3 abort
+
+`cc_task_abort(runner)` 保持普通 task 语义，只设置 runner 的 abort flag/lc，不直接遍历成员。下次进入 `_runner_body()` 时，内部 helper 遍历 READY/WAIT 链，对每个 `node.task` 统一调用 `cc_task_abort()`；每次 abort 请求只传播一次。nested runner 也只作为普通成员被标记，之后进入它自己的 body/hook 时再传播给下一层。直接恢复 WAIT 成员不经过 body，因此 `_resume_hook()` 在原任务执行前也调用所属 runner 的 helper。
+
+传播只标记，不调用任务、不恢复原 fn，也不把 WAIT 移入 READY。WAIT 成员之后由正常的外部 resume 进入 `_resume_hook`，再沿原任务的 `CC_CATCH` 或有栈清理路径结束。若成员在运行中发起整组 abort，当前成员先正常返回并进入 READY/WAIT，下一次 body/hook 再统一标记。向已 abort 的 runner 动态 add 新成员时，新成员立即标记 abort。
+
 ## 14. 关键不变量
 
 1. READY/RUNNING 任务保持原 fn/ext；只有 WAIT 状态安装 `task.fn == resume_hook`、`task.ext == node`。
 2. node.original_fn 只在 WAIT hook 安装时保存当前任务的真实 fn，不得再次保存 resume_hook。
 3. READY 链中每个 node 最多出现一次。
-4. WAIT 任务和已 end 任务绝不在 READY 链。
-5. runner 只通过 READY 链调度，不扫描或猜测 WAIT 任务。
-6. WAIT 唤醒通过 `task.ext → node → runner` 找回所属 runner。
+4. WAIT 任务和已 end 任务绝不在 READY 链；每个 WAIT node 必须在所属 runner 的 WAIT 链中恰好出现一次。
+5. runner 只通过 READY 链调度，不扫描或猜测 WAIT 任务；abort 可以遍历 WAIT 链但不得恢复任务。
+6. WAIT 唤醒通过 `task.ext → node → runner` 找回所属 runner，并先从 WAIT 链删除 node。
 7. 每个组内任务 end 时，resume_hook 恰好执行一次 alive--。
 8. 自动释放任务 end 后，不再解引用其 task 指针。
 9. 逻辑任务链 end 后，内联 node 仅停用并保留在 runner block，动态 node 则 free；两者都不得继续出现在 READY。
@@ -627,7 +637,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 ### 15.2 yield 调度
 
-- 两个任务交替 yield，检查执行顺序和 owner 始终为 runner。
+- 两个任务交替 yield，检查执行顺序和每次 resume 返回后的 current 始终为 runner。
 - 三个任务验证 FIFO 轮转。
 - 持续 yield 的任务不会让单次 runner resume 陷入无限循环。
 
@@ -638,7 +648,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 - B 再次 wait：不挂链。
 - B yield：重新挂到 READY 尾部。
 - 再单独 resume A，验证相同行为。
-- WAIT 唤醒后 owner 正确回到 runner。
+- WAIT 唤醒后 current 正确回到 runner。
 
 ### 15.4 end 与 join-all
 
@@ -646,7 +656,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 - 部分任务先 end，其余继续 yield/wait，alive 准确。
 - 最后一个任务在 runner 调度路径 end，runner 正确结束。
 - 最后一个任务在外部 WAIT 唤醒路径 end，runner 也能结束并恢复 await parent。
-- 根 runner end 后 owner 为 NULL。
+- 根 runner end 后 current 为 NULL。
 - `CC_AWAIT(parent, runner)` 只在全部任务结束后恢复 parent。
 
 ### 15.5 原任务类型与存储
@@ -678,7 +688,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 - add：O(1) 挂链；FREE 非空时无分配，否则一次动态 node 分配。
 - 内存：初始 runner block 内含 ctx/nodes[]；动态 add node 独立分配，没有代理 task 或 ALL 链。
 
-相比代理树方案，本设计没有 owner 冒泡、动态 joiner、逐 child join 或嵌套 backlink 恢复。
+相比代理树方案，本设计没有动态 joiner、逐 child join 或嵌套 backlink 恢复；nested 结果仅通过 `outer_node` 向外层 runner 冒泡。
 
 ## 17. 建议实现顺序
 

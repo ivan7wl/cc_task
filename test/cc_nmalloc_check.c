@@ -199,6 +199,41 @@ static void test_runner_init(void)
     CHECK(a->ext == CC_NULL && b->ext == CC_NULL);
     CHECK(cc_task_ended(runner) == CC_TRUE && runner->ext == CC_NULL);
 }
+
+static cc_tr_e nm_abort_body(cc_task_t *t, void *_, void *ctx)
+{
+    nm_ctx *c = (nm_ctx *)ctx;
+    CC_BEGIN(t);
+    CC_UNUSED(_);
+    CC_WAIT(t);
+    c->value = 0x50; // normal continuation must be skipped
+    CC_CATCH(t):
+    c->value = 0x51;
+    CC_END(t);
+}
+
+static void test_runner_abort(void)
+{
+    static CC_ALIGN(16) cc_u8 ma[CC_TASK_SIZE(sizeof(nm_ctx))];
+    static CC_ALIGN(16) cc_u8 storage[2048];
+    nm_ctx initial = { 0 };
+    cc_task_t *a = cc_tconv_init(ma, sizeof(ma), nm_abort_body, &initial, sizeof(initial));
+    cc_task_t *runner = cc_runner_init_n(storage, cc_runner_size(1), 1, a);
+    CHECK(a != CC_NULL && runner != CC_NULL);
+
+    cc_task_t *cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
+    cc_task_abort(runner);
+    CHECK(cc_task_aborted(runner) == CC_TRUE && cc_task_aborted(a) == CC_FALSE);
+    CHECK(CC_CTX(a, nm_ctx)->value == 0);
+
+    cur = a; // direct WAIT wake propagates the pending abort in resume_hook
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    CHECK(cc_task_aborted(a) == CC_TRUE);
+    CHECK(CC_CTX(a, nm_ctx)->value == 0x51);
+    CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(runner) == CC_TRUE);
+    CHECK(a->ext == CC_NULL && runner->ext == CC_NULL);
+}
 #endif // CC_CFG_TASK_CONV
 
 int main(void)
@@ -209,6 +244,7 @@ int main(void)
 #if CC_CFG_TASK_CONV
     test_conv_init();
     test_runner_init();
+    test_runner_abort();
 #endif
 #if CC_CFG_TASK_STACKFUL
     test_stack_conv_init();

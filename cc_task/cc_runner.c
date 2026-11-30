@@ -37,6 +37,7 @@ struct _run_node_t
 typedef struct _runner_ctx_t
 {
     run_list_t ready;
+    run_list_t wait;
     run_list_t free;
     cc_u16     alive;
     cc_u16     capacity;
@@ -80,6 +81,12 @@ static void _ready_push(cc_task_t *runner, run_node_t *node)
     cc_list_add_tail(&_runner_ctx(runner)->ready, node, link);
 }
 
+static void _wait_push(cc_task_t *runner, run_node_t *node)
+{
+    node->state = run_state_wait;
+    cc_list_add_tail(&_runner_ctx(runner)->wait, node, link);
+}
+
 static void _attach_node(cc_task_t *runner, run_node_t *node, cc_task_t *task, node_flag_e flags)
 {
     node->task        = task;
@@ -109,26 +116,26 @@ static runner_ctx_t *_runner_pre_init(void *mem, cc_size size, int n)
     return CC_CTX((cc_task_t *)mem, runner_ctx_t);
 }
 
-static cc_bool _task_is_valid(const cc_task_t *task, const cc_task_t *owner)
+static cc_bool _task_is_valid(const cc_task_t *task, const cc_task_t *current)
 {
     return task->fn != CC_NULL && task->ext == CC_NULL && !cc_task_ended(task) &&
-           (task->next == CC_NULL || task == owner);
+           (task->next == CC_NULL || task == current);
 }
 
-static cc_bool _validate_tasks(const runner_ctx_t *ctx, int n, const cc_task_t *owner,
-                               CC_OUT cc_task_t **self)
+static cc_bool _validate_tasks(const runner_ctx_t *ctx, int n, const cc_task_t *current,
+                               CC_OUT cc_task_t **self_task)
 {
     for (int i = 0; i < n; ++i)
     {
         cc_task_t *task = ctx->nodes[i].task;
-        if (CC_UNLIKELY(!_task_is_valid(task, owner)))
+        if (CC_UNLIKELY(!_task_is_valid(task, current)))
         {
             return CC_FALSE;
         }
 
-        if (task == owner) // owner task add self to runner
+        if (task == current) // current task includes itself in the new runner
         {
-            *self = task;
+            *self_task = task;
         }
     }
     return CC_TRUE;
@@ -136,24 +143,26 @@ static cc_bool _validate_tasks(const runner_ctx_t *ctx, int n, const cc_task_t *
 
 static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
 {
-    cc_task_t *runner = (cc_task_t *)mem;
-    runner_ctx_t *ctx = CC_CTX(runner, runner_ctx_t);
-    cc_task_t *owner  = cc_task_current();
-    cc_task_t *self   = CC_NULL; // not null if owner add self to runner
+    cc_task_t *runner    = (cc_task_t *)mem;
+    runner_ctx_t *ctx    = CC_CTX(runner, runner_ctx_t);
+    cc_task_t *current   = cc_task_current();
+    cc_task_t *self_task = CC_NULL; // non-NULL when current add self to runner
 
-    if (CC_UNLIKELY(!_validate_tasks(ctx, n, owner, &self)))
+    if (CC_UNLIKELY(!_validate_tasks(ctx, n, current, &self_task)))
     {
         return CC_NULL;
     }
 
-    runner->next     = self != CC_NULL ? self->next : CC_NULL; // runner continue owner's next
+    // add current to runner, handover next
+    runner->next     = self_task != CC_NULL ? self_task->next : CC_NULL;
     runner->ctx_size = (cc_u16)(CC_OFFSETOF(runner_ctx_t, nodes) + (cc_size)n * sizeof(run_node_t));
-    runner->flags    = flags | cc_tf_runner;
+    runner->flags    = flags;
     runner->fn       = (void (*)(void))_runner_body;
     runner->ext      = CC_NULL;
     CC_LC_INIT(runner->lc);
 
     cc_list_init(&ctx->ready, link);
+    cc_list_init(&ctx->wait, link);
     cc_list_init(&ctx->free, link);
     ctx->alive    = (cc_u16)n;
     ctx->capacity = (cc_u16)n;
@@ -164,9 +173,9 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
         _attach_node(runner, node, node->task, node_flag_none);
     }
 
-    if (self != CC_NULL)
+    if (self_task != CC_NULL)
     {
-        self->next = CC_NULL;
+        self_task->next = CC_NULL;
     }
     return runner;
 }
@@ -274,8 +283,8 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[])
 
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 {
-    // add do not support add owner self to runner
-    if (CC_UNLIKELY(!(runner->flags & cc_tf_runner) || runner == task || cc_task_ended(runner) ||
+    // do not support runner add self or current task
+    if (CC_UNLIKELY(runner == task || cc_task_ended(runner) ||
         !_task_is_valid(task, CC_NULL) || task == cc_task_current()))
     {
         return CC_FALSE;
@@ -301,6 +310,11 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
     }
     else node = _list_pop(&ctx->free);
 
+    if (CC_UNLIKELY(cc_task_aborted(runner)))
+    {
+        cc_task_abort(task);
+    }
+
     _attach_node(runner, node, task, flags);
     ctx->alive++;
     return CC_TRUE;
@@ -309,6 +323,28 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 #endif // CC_CFG_USE_MALLOC
 
 //--------------------------------------------------------------------------------------------------------
+
+static void _propagate_abort(cc_task_t *runner)
+{
+    if (CC_LIKELY(runner->lc != CC_LC_ABORT))
+    {
+        return;
+    }
+
+    CC_LC_INIT(runner->lc);
+    runner_ctx_t *ctx = _runner_ctx(runner);
+    run_node_t   *node;
+
+    cc_list_foreach(&ctx->ready, node, link)
+    {
+        cc_task_abort(node->task);
+    }
+
+    cc_list_foreach(&ctx->wait, node, link)
+    {
+        cc_task_abort(node->task);
+    }
+}
 
 static void _retire_node(run_node_t *node)
 {
@@ -337,78 +373,81 @@ static CC_NORETURN void _runner_bug(const char *what)
     __builtin_unreachable();
 }
 
+//--------------------------------------------------------------------------------------------------------
+
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx);
 static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret);
 
-// An external wake can enter a descendant without first detaching this runner
-// from its owner. Take ownership back before the runner can end or be requeued.
-static run_node_t *_detach_from_owner(cc_task_t *runner)
+// runner called from inner task wake, detach and bubble up to reach root runner
+static run_node_t *_detach_from_outer(cc_task_t *runner)
 {
-    run_node_t *node = (run_node_t *)runner->ext;
-    if (node == CC_NULL)
+    run_node_t *outer_node = (run_node_t *)runner->ext;
+    if (outer_node == CC_NULL)
     {
         return CC_NULL;
     }
-    if (CC_UNLIKELY(node->task != runner || node->runner == CC_NULL))
+
+    if (CC_UNLIKELY(outer_node->task != runner || outer_node->runner == CC_NULL))
     {
-        _runner_bug("cc_runner: invalid owner node");
+        _runner_bug("cc_runner: invalid outer node");
     }
 
-    if (node->state == run_state_ready)
+    if (outer_node->state == run_state_ready)
     {
-        cc_list_del(node, link);
+        cc_list_del(outer_node, link);
     }
-    else if (node->state == run_state_wait)
+    else if (outer_node->state == run_state_wait)
     {
-        if (CC_UNLIKELY(runner->fn != (void (*)(void))_resume_hook || node->original_fn == CC_NULL))
+        if (CC_UNLIKELY(runner->fn != (void (*)(void))_resume_hook || outer_node->original_fn == CC_NULL))
         {
-            _runner_bug("cc_runner: invalid owner hook");
+            _runner_bug("cc_runner: invalid outer hook");
         }
-        runner->fn = (void (*)(void))node->original_fn;
-    }
-    else
-    {
-        _runner_bug("cc_runner: invalid owner state");
-    }
 
-    runner->ext      = CC_NULL;
-    node->original_fn = CC_NULL;
-    node->state      = run_state_running;
-    return node;
+        runner->fn = (void (*)(void))outer_node->original_fn;
+        cc_list_del(outer_node, link);
+    }
+    else _runner_bug("cc_runner: invalid outer state");
+
+    runner->ext = CC_NULL;
+    outer_node->original_fn = CC_NULL;
+    outer_node->state       = run_state_running;
+    return outer_node;
 }
 
-static cc_tr_e _owner_post(run_node_t *owner, cc_tr_e ret)
+// runner called from inner task wake, detach and bubble up to reach root runner
+static cc_tr_e _bubble_result(run_node_t *outer_node, cc_tr_e ret)
 {
-    return owner != CC_NULL ? _post_run_task(owner->runner, owner, ret) : ret;
+    return outer_node != CC_NULL ? _post_run_task(outer_node->runner, outer_node, ret) : ret;
 }
 
-static cc_tr_e _end_runner(cc_task_t *runner, run_node_t *owner)
+static cc_tr_e _end_runner(cc_task_t *runner, run_node_t *outer_node)
 {
     cc_task_t *parent = runner->next;
-    if (owner != CC_NULL && parent != CC_NULL)
+    if (outer_node != CC_NULL && parent != CC_NULL)
     {
         if (CC_UNLIKELY(parent->ext != CC_NULL || parent->fn == CC_NULL))
         {
             _runner_bug("cc_runner: invalid end continuation");
         }
 
-        owner->task        = parent;
-        owner->original_fn = (cc_tconv_func)parent->fn;
-        owner->state       = run_state_wait;
-        parent->fn         = (void (*)(void))_resume_hook;
-        parent->ext        = owner;
+        outer_node->task        = parent;
+        outer_node->original_fn = (cc_tconv_func)parent->fn;
+        parent->fn  = (void (*)(void))_resume_hook;
+        parent->ext = outer_node;
+
+        _wait_push(outer_node->runner, outer_node);
         return cc_task_end(runner);
     }
 
     cc_tr_e ret = cc_task_end(runner);
-    return _owner_post(owner, ret);
+    return _bubble_result(outer_node, ret);
 }
 
 static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
-    runner_ctx_t *ctx  = _runner_ctx(runner);
-    run_node_t *owner  = _detach_from_owner(runner);
-    cc_task_t *current = cc_task_current();
+    runner_ctx_t *ctx        = _runner_ctx(runner);
+    run_node_t   *outer_node = _detach_from_outer(runner);
+    cc_task_t    *current    = cc_task_current();
 
     node->task = current; // track latest task on task chain
     CC_PORT_SET_CURRENT_TASK(runner);
@@ -425,13 +464,13 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         if (ret == cc_tr_wait)
         {
             node->original_fn = (cc_tconv_func)current->fn;
-            node->state       = run_state_wait;
-            current->fn       = (void (*)(void))_resume_hook;
-            current->ext      = node;
+            current->fn  = (void (*)(void))_resume_hook;
+            current->ext = node;
+            _wait_push(runner, node);
         }
         else _ready_push(runner, node);
 
-        return _owner_post(owner, cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield);
+        return _bubble_result(outer_node, cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield);
 
     case cc_tr_end:
         if (CC_UNLIKELY(current != CC_NULL || ctx->alive == 0))
@@ -444,9 +483,9 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 
         if (ctx->alive == 0) // all end
         {
-            return _end_runner(runner, owner);
+            return _end_runner(runner, outer_node);
         }
-        else return _owner_post(owner, cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield);
+        else return _bubble_result(outer_node, cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield);
 
     case cc_tr_error:
         if (CC_UNLIKELY(current == CC_NULL || current->ext != CC_NULL))
@@ -455,7 +494,7 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         }
 
         _ready_push(runner, node);
-        return _owner_post(owner, cc_tr_error);
+        return _bubble_result(outer_node, cc_tr_error);
 
     case cc_tr_trans:
         _runner_bug("cc_runner: invalid continuation");
@@ -464,6 +503,8 @@ static cc_tr_e _post_run_task(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         _runner_bug("cc_runner: invalid task result");
     }
 }
+
+//--------------------------------------------------------------------------------------------------------
 
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
 {
@@ -477,6 +518,8 @@ static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
     cc_task_t *runner = node->runner;
     cc_tconv_func fn  = node->original_fn;
 
+    _propagate_abort(runner); // a WAIT member can be resumed without entering runner body
+    cc_list_del(node, link);
     task->fn  = (void (*)(void))fn;
     task->ext = CC_NULL;
 
@@ -494,6 +537,7 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
         _runner_bug("cc_runner: ended body resumed");
     }
 
+    _propagate_abort(runner);
     if (cc_list_is_empty(&ctx->ready, link))
     {
         CC_PORT_SET_CURRENT_TASK(runner);
