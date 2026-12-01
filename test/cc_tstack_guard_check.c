@@ -13,7 +13,7 @@ void cc_tstack_guard_panic(const char *file, int line, const char *expr)
     exit(GUARD_EXIT);
 }
 
-#if CC_CFG_TASK_STACKFUL
+#if CC_CFG_TASK_STACKFUL && CC_CFG_RUNTIME_CHK
 
 int main(void)
 {
@@ -33,7 +33,11 @@ int main(void)
 
 int main(void)
 {
+#if CC_CFG_TASK_STACKFUL
+    printf("cc_tstack_guard: CC_CFG_RUNTIME_CHK=0, nothing to check\n");
+#else
     printf("cc_tstack_guard: CC_CFG_TASK_STACKFUL=0, nothing to check\n");
+#endif
     return 0;
 }
 

@@ -24,6 +24,14 @@
 #define CC_CFG_TASK_STACKFUL    1  // stackful tasks + cc_swap.h context switch
 #endif
 
+#ifndef CC_CFG_RUNNER
+#define CC_CFG_RUNNER           1  // awaitable concurrent task groups
+#endif
+
+#ifndef CC_CFG_RUNTIME_CHK
+#define CC_CFG_RUNTIME_CHK      1  // argument validation and other runtime sanity checks
+#endif
+
 #if CC_CFG_USE_MALLOC != 0 && CC_CFG_USE_MALLOC != 1
 #error "CC_CFG_USE_MALLOC must be 0 or 1"
 #endif
@@ -35,6 +43,12 @@
 #endif
 #if CC_CFG_TASK_STACKFUL != 0 && CC_CFG_TASK_STACKFUL != 1
 #error "CC_CFG_TASK_STACKFUL must be 0 or 1"
+#endif
+#if CC_CFG_RUNNER != 0 && CC_CFG_RUNNER != 1
+#error "CC_CFG_RUNNER must be 0 or 1"
+#endif
+#if CC_CFG_RUNTIME_CHK != 0 && CC_CFG_RUNTIME_CHK != 1
+#error "CC_CFG_RUNTIME_CHK must be 0 or 1"
 #endif
 
 #if CC_CFG_TASK_BLOCK && !defined(__BLOCKS__)

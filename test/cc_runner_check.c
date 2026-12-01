@@ -450,7 +450,9 @@ static cc_tr_e add_parent(cc_task_t *t, void *_, void *ctx)
     CC_BEGIN(t);
     mark('a');
     CC_YIELD(t);
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_runner_add(g_runner, t) == CC_FALSE); // RUNNING/current self
+#endif
     CHECK(cc_runner_add(g_runner, g_added) == CC_TRUE);
     mark('b');
     CC_YIELD(t);
@@ -466,7 +468,9 @@ static void test_add_reuses_inline_node(void)
     cc_task_t *b = cc_tconv_new(end_b, CC_NULL, 0);
     g_runner = cc_runner_new(a, b);
     CHECK(g_runner && g_added);
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_runner_add(g_runner, b) == CC_FALSE); // already READY
+#endif
 
     cc_task_t *cur = g_runner;
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
@@ -522,8 +526,10 @@ static void test_self_inclusive_runner(void)
 
 static void test_init_and_invalid_creation(void)
 {
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_runner_size(0) == 0);
     CHECK(cc_runner_size(-1) == 0);
+#endif
     CHECK(cc_runner_size(1) > 0);
 
     static CC_ALIGN(16) cc_u8 mem[4096];
@@ -545,13 +551,17 @@ static void test_init_and_invalid_creation(void)
 
     cc_task_t *c = cc_tconv_new(yield_a, CC_NULL, 0);
     cc_task_t *d = cc_tconv_new(yield_b, CC_NULL, 0);
+#if CC_CFG_RUNTIME_CHK
     void (*cfn)(void) = c->fn;
     CHECK(!cc_runner_init_n(mem, size - 1, 2, c, d));
     CHECK(c->fn == cfn && !c->ext && !c->next);
+#endif
     cc_task_t *managed = cc_runner_new(c);
     CHECK(managed);
+#if CC_CFG_RUNTIME_CHK
     CHECK(!cc_runner_new(c, d)); // already managed by another runner
     CHECK(c->fn == cfn && c->ext && !c->next);
+#endif
     cur = managed;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == managed);
     CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
@@ -803,8 +813,10 @@ static void test_add_allocates_when_free_empty(void)
     CHECK(runner && g_add_early);
     CHECK(cc_runner_add(runner, g_add_early) == CC_TRUE); // FREE empty: dynamic node
     CHECK(g_add_early->ext);
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_runner_add(runner, g_add_early) == CC_FALSE); // already READY
     CHECK(cc_runner_add(runner, runner) == CC_FALSE);
+#endif
 
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_yield);

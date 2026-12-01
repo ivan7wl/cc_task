@@ -7,6 +7,10 @@
 
 #include <stdarg.h>
 
+#if CC_CFG_RUNNER
+
+#define CHK (1 && CC_CFG_RUNTIME_CHK)
+
 typedef enum _node_flag_e
 {
     node_flag_none    = 0,
@@ -50,14 +54,14 @@ CC_STATIC_ASSERT(CC_OFFSETOF(runner_ctx_t, nodes) <= 0xFFFFu, "cc_runner: ctx_si
 
 cc_size cc_runner_size(int n)
 {
-    if (CC_UNLIKELY(n <= 0))
+    if (CC_UNLIKELY(CHK && n <= 0))
     {
         return 0;
     }
 
     cc_size count = (cc_size)n;
     cc_size fixed = CC_OFFSETOF(runner_ctx_t, nodes);
-    if (CC_UNLIKELY(count > (0xFFFFu - fixed) / sizeof(run_node_t)))
+    if (CC_UNLIKELY(CHK && count > (0xFFFFu - fixed) / sizeof(run_node_t)))
     {
         return 0; // runner.ctx_size is a cc_u16
     }
@@ -108,7 +112,7 @@ static run_node_t *_list_pop(run_list_t *head)
 static runner_ctx_t *_runner_pre_init(void *mem, cc_size size, int n)
 {
     cc_size need = cc_runner_size(n);
-    if (CC_UNLIKELY(need == 0 || size < need || !CC_IS_ALIGNED(mem, CC_ALIGNOF(cc_task_t))))
+    if (CC_UNLIKELY(CHK && (need == 0 || size < need || !CC_IS_ALIGNED(mem, CC_ALIGNOF(cc_task_t)))))
     {
         return CC_NULL;
     }
@@ -127,7 +131,7 @@ static cc_bool _validate_tasks(const runner_ctx_t *ctx, int n, const cc_task_t *
     for (int i = 0; i < n; ++i)
     {
         cc_task_t *task = ctx->nodes[i].task;
-        if (CC_UNLIKELY(!_task_is_valid(task, current)))
+        if (CC_UNLIKELY(CHK && !_task_is_valid(task, current)))
         {
             return CC_FALSE;
         }
@@ -147,7 +151,8 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     cc_task_t *current   = cc_task_current();
     cc_task_t *self_task = CC_NULL; // non-NULL when current add self to runner
 
-    if (CC_UNLIKELY(!_validate_tasks(ctx, n, current, &self_task)))
+    cc_bool valid = _validate_tasks(ctx, n, current, &self_task); // also finds current adding itself
+    if (CC_UNLIKELY(CHK && !valid))
     {
         return CC_NULL;
     }
@@ -184,7 +189,7 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
 static cc_task_t *_runner_vinit(void *mem, cc_size size, int n, cc_u32 flags, va_list ap)
 {
     runner_ctx_t *ctx = _runner_pre_init(mem, size, n);
-    if (CC_UNLIKELY(!ctx))
+    if (CC_UNLIKELY(CHK && !ctx))
     {
         return CC_NULL;
     }
@@ -211,7 +216,7 @@ static cc_task_t *_runner_ainit(void *mem, cc_size size, int n, cc_u32 flags,
                                    cc_task_t *const tasks[])
 {
     runner_ctx_t *ctx = _runner_pre_init(mem, size, n);
-    if (CC_UNLIKELY(!ctx))
+    if (CC_UNLIKELY(CHK && !ctx))
     {
         return CC_NULL;
     }
@@ -235,7 +240,7 @@ cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tas
 static void *_runner_alloc(int n, CC_OUT cc_size *size)
 {
     *size = cc_runner_size(n);
-    if (CC_UNLIKELY(*size == 0))
+    if (CC_UNLIKELY(CHK && *size == 0))
     {
         return CC_NULL;
     }
@@ -256,7 +261,7 @@ cc_task_t *cc_runner_new_n(int n, ...)
     cc_task_t *runner = _runner_vinit(mem, size, n, cc_tf_none, ap);
     va_end(ap);
 
-    if (CC_UNLIKELY(!runner))
+    if (CC_UNLIKELY(CHK && !runner))
     {
         CC_PORT_FREE(mem);
     }
@@ -273,7 +278,7 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[])
     }
 
     cc_task_t *runner = _runner_ainit(mem, size, n, cc_tf_none, tasks);
-    if (CC_UNLIKELY(!runner))
+    if (CC_UNLIKELY(CHK && !runner))
     {
         CC_PORT_FREE(mem);
     }
@@ -283,14 +288,14 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[])
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 {
     // do not support runner add self or current task
-    if (CC_UNLIKELY(runner == task || cc_task_ended(runner) ||
-        !_task_is_valid(task, CC_NULL) || task == cc_task_current()))
+    if (CC_UNLIKELY(CHK && (runner == task || cc_task_ended(runner) ||
+                            !_task_is_valid(task, CC_NULL) || task == cc_task_current())))
     {
         return CC_FALSE;
     }
 
     runner_ctx_t *ctx = _runner_ctx(runner);
-    if (CC_UNLIKELY(ctx->alive == 0 || ctx->alive == (cc_u16)-1)) // runner ending or full
+    if (CC_UNLIKELY(CHK && (ctx->alive == 0 || ctx->alive == (cc_u16)-1))) // runner ending or full
     {
         return CC_FALSE;
     }
@@ -388,7 +393,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     {
     case cc_tr_yield:
     case cc_tr_wait:
-        if (CC_UNLIKELY(!current || current == runner || current->ext))
+        if (CC_UNLIKELY(CHK && (!current || current == runner || current->ext)))
         {
             _runner_bug("cc_runner: invalid continuation");
         }
@@ -405,7 +410,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
 
     case cc_tr_end:
-        if (CC_UNLIKELY(current || ctx->alive == 0))
+        if (CC_UNLIKELY(CHK && (current || ctx->alive == 0)))
         {
             _runner_bug("cc_runner: invalid end state");
         }
@@ -420,7 +425,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
 
     case cc_tr_error:
-        if (CC_UNLIKELY(!current || current->ext))
+        if (CC_UNLIKELY(CHK && (!current || current->ext)))
         {
             _runner_bug("cc_runner: invalid error continuation");
         }
@@ -429,10 +434,18 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_tr_error;
 
     case cc_tr_trans:
-        _runner_bug("cc_runner: invalid continuation");
+        if (CC_UNLIKELY(CHK))
+        {
+            _runner_bug("cc_runner: invalid continuation");
+        }
+        return cc_tr_error;
 
     default:
-        _runner_bug("cc_runner: invalid task result");
+        if (CC_UNLIKELY(CHK))
+        {
+            _runner_bug("cc_runner: invalid task result");
+        }
+        return cc_tr_error;
     }
 }
 
@@ -454,7 +467,7 @@ static run_node_t *_detach_from_outer(cc_task_t *runner)
         return CC_NULL;
     }
 
-    if (CC_UNLIKELY(outer->task != runner || !outer->runner))
+    if (CC_UNLIKELY(CHK && (outer->task != runner || !outer->runner)))
     {
         _runner_bug("cc_runner: invalid outer node");
     }
@@ -465,7 +478,7 @@ static run_node_t *_detach_from_outer(cc_task_t *runner)
     }
     else if (outer->state == run_state_wait)
     {
-        if (CC_UNLIKELY(runner->fn != (void (*)(void))_resume_hook || !outer->original_fn))
+        if (CC_UNLIKELY(CHK && (runner->fn != (void (*)(void))_resume_hook || !outer->original_fn)))
         {
             _runner_bug("cc_runner: invalid outer hook");
         }
@@ -473,7 +486,10 @@ static run_node_t *_detach_from_outer(cc_task_t *runner)
         runner->fn = (void (*)(void))outer->original_fn;
         cc_list_del(outer, link);
     }
-    else _runner_bug("cc_runner: invalid outer state");
+    else if (CC_UNLIKELY(CHK))
+    {
+        _runner_bug("cc_runner: invalid outer state");
+    }
 
     runner->ext        = CC_NULL;
     outer->original_fn = CC_NULL;
@@ -498,7 +514,7 @@ static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         cc_task_t *next = runner->next;
         if (outer && next)
         {
-            if (CC_UNLIKELY(next->ext || !next->fn))
+            if (CC_UNLIKELY(CHK && (next->ext || !next->fn)))
             {
                 _runner_bug("cc_runner: invalid end continuation");
             }
@@ -526,7 +542,7 @@ static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
 {
     CC_UNUSED(_, ctx_mem);
     run_node_t *node = (run_node_t *)task->ext;
-    if (CC_UNLIKELY(node->task != task || node->state != run_state_wait))
+    if (CC_UNLIKELY(CHK && (node->task != task || node->state != run_state_wait)))
     {
         _runner_bug("cc_runner: invalid resume hook");
     }
@@ -548,7 +564,7 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 {
     CC_UNUSED(_);
     runner_ctx_t *ctx = (runner_ctx_t *)ctx_mem;
-    if (CC_UNLIKELY(ctx->alive == 0))
+    if (CC_UNLIKELY(CHK && ctx->alive == 0))
     {
         _runner_bug("cc_runner: ended body resumed");
     }
@@ -562,7 +578,7 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 
     run_node_t *node = _list_pop(&ctx->ready);
     cc_task_t *task  = node->task;
-    if (CC_UNLIKELY(task->ext != node))
+    if (CC_UNLIKELY(CHK && task->ext != node))
     {
         _runner_bug("cc_runner: invalid ready node");
     }
@@ -574,3 +590,5 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
     // _post_up handle a nested inner runner resumed externally, not by outer runner
     return CC_UNLIKELY(runner->ext) ? _post_up(runner, node, ret) : _post_down(runner, node, ret);
 }
+
+#endif // CC_CFG_RUNNER

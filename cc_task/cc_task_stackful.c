@@ -5,6 +5,8 @@
 
 #if CC_CFG_TASK_STACKFUL
 
+#define CHK (1 && CC_CFG_RUNTIME_CHK)
+
 //--------------------------------------------------------------------------------------------------------
 // stackful task layout: [cc_task_t][ctx (pad)][control block (16B aligned)][stack (start and size 16B aligned) ...]
 // the task base must be 8B aligned
@@ -55,7 +57,7 @@ static CC_NORETURN void _cc_tstack_bug(const char *what)
 
 static cc_tstack_t *_cc_tstack_of(cc_task_t *t)
 {
-    if (CC_UNLIKELY(!cc_tstack_is_stackful(t)))
+    if (CC_UNLIKELY(CHK && !cc_tstack_is_stackful(t)))
     {
         _cc_tstack_bug("cc_tstack: the current task is not a stackful task");
     }
@@ -66,8 +68,8 @@ static cc_tstack_t *_cc_tstack_of(cc_task_t *t)
 static void _cc_tstack_check_sp(cc_tstack_t *ts, void *sp)
 {
     CC_UNUSED(ts, sp);
-    CC_PORT_ASSERT((cc_uintptr)sp >= (cc_uintptr)ts->stack &&
-                   (cc_uintptr)sp < (cc_uintptr)(ts->stack + ts->size));
+    CC_PORT_ASSERT(!CHK || ((cc_uintptr)sp >= (cc_uintptr)ts->stack &&
+                            (cc_uintptr)sp < (cc_uintptr)(ts->stack + ts->size)));
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -80,7 +82,7 @@ static CC_NORETURN void _cc_tstack_entry(void *p)
     cc_tr_e    code = ts->fn(t, t, t->ctx);
 
     // the body returned end; an abort is cc_task_abort() plus cc_tr_end
-    CC_PORT_ASSERT(code == cc_tr_end || t->lc == CC_LC_DONE);
+    CC_PORT_ASSERT(!CHK || code == cc_tr_end || t->lc == CC_LC_DONE);
 
     // the body returned, leave the task stack and end it in the wrapper
     ts->running = CC_FALSE;
@@ -96,12 +98,12 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
     CC_UNUSED(_, ctx);
 
     cc_tstack_t *ts = CC_TSTACK(t);
-    if (CC_UNLIKELY(ts->running)) // resuming a task that is already on the cpu
+    if (CC_UNLIKELY(CHK && ts->running)) // resuming a task that is already on the cpu
     {
         _cc_tstack_bug("cc_tstack: resume a task that is already running");
     }
 
-    if (CC_UNLIKELY(t->lc == CC_LC_DONE)) // ended: same answer as a stackless task
+    if (CC_UNLIKELY(CHK && t->lc == CC_LC_DONE)) // ended: same answer as a stackless task
     {
         CC_PORT_SET_CURRENT_TASK(CC_NULL);
         return cc_tr_end;
@@ -115,7 +117,7 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
     }
 
     ts->running = CC_TRUE;
-    if (CC_LIKELY(sp))
+    if (CC_LIKELY(CHK && sp))
     {
         _cc_tstack_check_sp(ts, sp);
     }
@@ -148,15 +150,15 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
 // return: the block size needed, 0 for a zero stack, overflow, or ctx not fitting into cc_u16
 static cc_size _cc_tstack_max_size(cc_size ctx_size, cc_size stack_size)
 {
-    if (CC_UNLIKELY(ctx_size > 0xFFFFu - CC_TSTACK_PAD || stack_size == 0 ||
-                    stack_size > (cc_size)-1 - (CC_TSTACK_ALIGN - 1)))
+    if (CC_UNLIKELY(CHK && (ctx_size > 0xFFFFu - CC_TSTACK_PAD || stack_size == 0 ||
+                            stack_size > (cc_size)-1 - (CC_TSTACK_ALIGN - 1))))
     {
         return 0;
     }
 
     cc_size fixed = CC_OFFSETOF(cc_task_t, ctx) + ctx_size + CC_TSTACK_PAD + sizeof(cc_tstack_t);
     cc_size stack = CC_ALIGN_UP(stack_size, CC_TSTACK_ALIGN);
-    if (CC_UNLIKELY(stack > (cc_size)-1 - fixed))
+    if (CC_UNLIKELY(CHK && stack > (cc_size)-1 - fixed))
     {
         return 0;
     }
@@ -230,7 +232,7 @@ static cc_task_t *_cc_tstack_init(cc_task_t *t, cc_size size, cc_tconv_func func
 static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
     cc_tstack_t *ts = CC_TSTACK(t);
-    if (CC_UNLIKELY(ts->running)) // re-entry
+    if (CC_UNLIKELY(CHK && ts->running)) // re-entry
     {
         return cc_tr_error;
     }
@@ -258,21 +260,21 @@ cc_bool cc_tstack_is_stackful(const cc_task_t *t)
 cc_size cc_tstack_size(cc_size stack_size, cc_task_func blk)
 {
     cc_size sz = cc_task_size(blk); // 0 for not fit
-    return CC_UNLIKELY(sz == 0) ? 0 : _cc_tstack_max_size(sz - CC_OFFSETOF(cc_task_t, ctx), stack_size);
+    return CC_UNLIKELY(CHK && sz == 0) ? 0 : _cc_tstack_max_size(sz - CC_OFFSETOF(cc_task_t, ctx), stack_size);
 }
 
 #if CC_CFG_USE_MALLOC
 cc_task_t *cc_tstack_new(cc_size stack_size, cc_task_func blk)
 {
     cc_size task = cc_task_size(blk); // task size with ctx
-    if (CC_UNLIKELY(task == 0)) // blk not fit
+    if (CC_UNLIKELY(CHK && task == 0)) // blk not fit
     {
         return CC_NULL;
     }
 
     cc_size n    = task - CC_OFFSETOF(cc_task_t, ctx);  // ctx size, captured bytes
     cc_size size = _cc_tstack_max_size(n, stack_size);
-    if (CC_UNLIKELY(size == 0)) // whole size not fit
+    if (CC_UNLIKELY(CHK && size == 0)) // whole size not fit
     {
         return CC_NULL;
     }
@@ -291,14 +293,14 @@ cc_task_t *cc_tstack_new(cc_size stack_size, cc_task_func blk)
 cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk)
 {
     cc_size task = cc_task_size(blk); // task size with ctx
-    if (CC_UNLIKELY(task == 0)) // blk not fit
+    if (CC_UNLIKELY(CHK && task == 0)) // blk not fit
     {
         return CC_NULL;
     }
 
     cc_size n    = task - CC_OFFSETOF(cc_task_t, ctx);
     cc_size need = _cc_tstack_max_size(n, 16); // min size of the task
-    if (CC_UNLIKELY(need == 0 || size < need || !CC_IS_ALIGNED(mem, CC_TSTACK_ALIGN_BASE))) // invalid storage
+    if (CC_UNLIKELY(CHK && (need == 0 || size < need || !CC_IS_ALIGNED(mem, CC_TSTACK_ALIGN_BASE)))) // invalid storage
     {
         return CC_NULL;
     }
@@ -311,13 +313,13 @@ cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk)
 cc_tr_e cc_tstack_exec(cc_task_t *t, cc_task_func blk)
 {
     cc_size task = cc_task_size(blk);
-    if (CC_UNLIKELY(!cc_tstack_is_stackful(t) || task == 0))
+    if (CC_UNLIKELY(CHK && (!cc_tstack_is_stackful(t) || task == 0)))
     {
         return cc_tr_error;
     }
 
     cc_size n = task - CC_OFFSETOF(cc_task_t, ctx); // new ctx size
-    if (CC_UNLIKELY(n > t->ctx_size))               // ctx not fit
+    if (CC_UNLIKELY(CHK && n > t->ctx_size))         // ctx not fit
     {
         return cc_tr_error;
     }
@@ -335,7 +337,7 @@ cc_task_t *cc_tstack_conv_new(cc_tconv_func func, CC_NULLABLE const void *ctx,
                               cc_size ctx_size, cc_size stack_size)
 {
     cc_size    size = _cc_tstack_max_size(ctx_size, stack_size);
-    cc_task_t *t    = CC_UNLIKELY(size == 0) ? CC_NULL : (cc_task_t *)CC_PORT_MALLOC(size);
+    cc_task_t *t    = CC_UNLIKELY(CHK && size == 0) ? CC_NULL : (cc_task_t *)CC_PORT_MALLOC(size);
     if (CC_UNLIKELY(!t))
     {
         return CC_NULL;
@@ -349,7 +351,7 @@ cc_task_t *cc_tstack_conv_init(void *mem, cc_size size, cc_tconv_func func,
                                CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
     cc_size need = _cc_tstack_max_size(ctx_size, 16); // min size of the task
-    if (CC_UNLIKELY(need == 0 || size < need || !CC_IS_ALIGNED(mem, CC_TSTACK_ALIGN_BASE))) // invalid storage
+    if (CC_UNLIKELY(CHK && (need == 0 || size < need || !CC_IS_ALIGNED(mem, CC_TSTACK_ALIGN_BASE)))) // invalid storage
     {
         return CC_NULL;
     }
@@ -360,7 +362,7 @@ cc_task_t *cc_tstack_conv_init(void *mem, cc_size size, cc_tconv_func func,
 cc_tr_e cc_tstack_conv_exec(cc_task_t *t, cc_tconv_func func,
                             CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
-    if (CC_UNLIKELY(!cc_tstack_is_stackful(t) || ctx_size > t->ctx_size))
+    if (CC_UNLIKELY(CHK && (!cc_tstack_is_stackful(t) || ctx_size > t->ctx_size)))
     {
         return cc_tr_error;
     }
@@ -375,7 +377,7 @@ cc_tr_e cc_tstack_conv_exec(cc_task_t *t, cc_tconv_func func,
 static cc_bool _cc_tstack_suspend(cc_task_t *t, cc_tr_e code)
 {
     cc_tstack_t *ts = _cc_tstack_of(t);
-    CC_PORT_ASSERT(ts->running);
+    CC_PORT_ASSERT(!CHK || ts->running);
 
     ts->running = CC_FALSE;
     cc_swap(&ts->saved, ts->saved, (void *)(cc_uintptr)code); // swap to saved (wrapper)
@@ -418,12 +420,12 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     }
 
     cc_tstack_t *to = CC_TSTACK(next);
-    if (CC_UNLIKELY(to->running)) // transfer to itself / to a task on the cpu
+    if (CC_UNLIKELY(CHK && to->running)) // transfer to itself / to a task on the cpu
     {
         _cc_tstack_bug("cc_tstack_trans: the target is running");
     }
 
-    if (CC_UNLIKELY(next->lc == CC_LC_DONE)) // a finished task has no live stack to jump into
+    if (CC_UNLIKELY(CHK && next->lc == CC_LC_DONE)) // a finished task has no live stack to jump into
     {
         _cc_tstack_bug("cc_tstack_trans: the target has finished");
     }

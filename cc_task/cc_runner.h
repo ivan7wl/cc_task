@@ -14,6 +14,8 @@
 extern "C" {
 #endif
 
+#if CC_CFG_RUNNER
+
 /** Return bytes required for n initial tasks, or 0 on failure. */
 cc_size cc_runner_size(int n);
 
@@ -43,6 +45,8 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 #endif // CC_CFG_USE_MALLOC
+
+#endif // CC_CFG_RUNNER
 
 #ifdef __cplusplus
 }

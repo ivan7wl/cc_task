@@ -515,6 +515,7 @@ static cc_tr_e body_return(cc_task_t *t, void *_, void *ctx)
 
 static void test_resume_ended(void)
 {
+#if CC_CFG_RUNTIME_CHK
     static CC_ALIGN(16) cc_u8 mem[2048];
     ctx_t      initial = { 4, 0 };
     cc_task_t *kept    = cc_tstack_conv_init(mem, sizeof(mem), body_return, &initial, sizeof(initial));
@@ -535,6 +536,7 @@ static void test_resume_ended(void)
     CHECK(cc_task_resume(&cur) == cc_tr_end);
     CHECK(!cur && !cc_task_current());
     CHECK(CTX(kept)->step == 5);                    // the finished body did not run again
+#endif
 }
 
 static void test_trans_abort_before_start(void)
@@ -596,11 +598,13 @@ static void test_end_macro(void)
 
 static void test_size_limits(void)
 {
+#if CC_CFG_RUNTIME_CHK
     // Invalid sizes must be rejected before allocation or touching the task memory.
     CHECK(!cc_tstack_conv_new(body_return, CC_NULL, 0, 0));
     CHECK(!cc_tstack_conv_new(body_return, CC_NULL, 0, (cc_size)-1));
     CHECK(!cc_tstack_conv_new(body_return, CC_NULL, 0, (cc_size)-15)); // total-size overflow
     CHECK(!cc_tstack_conv_new(body_return, CC_NULL, (cc_size)-1, 16));
+#endif
 }
 
 static void test_trans_chain(void)
@@ -764,7 +768,9 @@ static void test_exec(void)
 {
     ctx_t       initial = { 1, 0 };
     ctx_t       repl    = { 5, 0 };
+#if CC_CFG_RUNTIME_CHK
     struct { cc_u8 big[sizeof(ctx_t) + 16]; } too_big = {{ 0 }}; // more than ctx_size, pad included
+#endif
     cc_task_t  *t;
     cc_task_t  *plain;
 
@@ -778,8 +784,10 @@ static void test_exec(void)
     CHECK(cc_task_resume(&t) == cc_tr_yield);
     CHECK(CTX(t)->step == 2);
 
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_tstack_conv_exec(t, body_exec, &too_big, sizeof(too_big)) == cc_tr_error);
     CHECK(CTX(t)->step == 2);                       // rejected exec leaves the task untouched
+#endif
 
     CHECK(cc_tstack_conv_exec(t, body_exec, &repl, sizeof(repl)) == cc_tr_yield);
     CHECK(CTX(t)->step == 15);                      // 5 + 10, ctx replaced
@@ -793,7 +801,9 @@ static void test_exec(void)
     plain = plain_new(body_exec, CC_NULL, sizeof(ctx_t));       // a plain task is rejected
     CHECK(plain);
     CHECK(cc_tstack_is_stackful(plain) == CC_FALSE);            // and it says so
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_tstack_conv_exec(plain, body_exec, CC_NULL, 0) == cc_tr_error);
+#endif
     cc_task_free(plain);                         // still live: manual discard is allowed
 }
 
@@ -809,10 +819,12 @@ static void test_init(void)
     ctx_t      initial = { 2, 0x22 };
     cc_task_t *t;
 
+#if CC_CFG_RUNTIME_CHK
     CHECK(!cc_tstack_conv_init(s_mem + 4, TSTACK_BLOCK - 4, body_basic, CC_NULL,
                               sizeof(ctx_t)));       // not 8 byte aligned
     CHECK(!cc_tstack_conv_init(s_mem, 64, body_basic, CC_NULL,
                               sizeof(ctx_t)));       // no room for a stack
+#endif
 
     t = cc_tstack_conv_init(s_mem, TSTACK_BLOCK, body_basic, &initial, sizeof(initial));
     CHECK(t == (cc_task_t *)(void *)s_mem);
@@ -879,10 +891,12 @@ static void test_block(void)
     cc_size     head = cc_tstack_size(16, blk);     // minimum task, including the 16 byte canary
     cc_task_t  *t;
 
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_tstack_size(0, blk) == 0);
     CHECK(cc_tstack_size((cc_size)-1, blk) == 0);
     CHECK(cc_tstack_size((cc_size)-15, blk) == 0);  // total-size overflow
     CHECK(!cc_tstack_new(0, blk));
+#endif
     CHECK(head != 0);
     CHECK(head > cc_task_size(blk));                // a cc_task_t plus the control block
     CHECK(head - cc_task_size(blk) < 64);           // 15 pad plus 32 block plus rounding

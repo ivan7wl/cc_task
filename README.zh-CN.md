@@ -879,10 +879,13 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t);
 | `CC_CFG_TASK_BLOCK` | 没有闭包任务 |
 | `CC_CFG_TASK_CONV` | 没有传统任务 |
 | `CC_CFG_TASK_STACKFUL` | 没有有栈任务。`cc_tstack_is_stackful()` 仍在，始终返回 `CC_FALSE`。`cc_swap.h` 为空 |
+| `CC_CFG_RUNTIME_CHK` | 跳过公共接口的参数、任务状态检查及部分内部运行时检查。调用方必须满足全部前置条件，违反时行为未定义 |
 
 `CC_CFG_TASK_BLOCK=1` 需要 clang `-fblocks`。没有 `__BLOCKS__` 时编译失败。
 
 `CC_CFG_TASK_STACKFUL=0` 时不再用架构汇编。无栈协程只要求 LP64 或 ILP32（含 Windows LLP64）。打开时的架构见***支持平台***。
+
+`CC_CFG_RUNTIME_CHK=0` 适用于输入可信、追求代码尺寸或速度的场景。内存分配失败仍会正常处理，编译期检查仍然有效，任务正确运行所需的控制流保持不变。
 
 ### `cc_port.h`
 

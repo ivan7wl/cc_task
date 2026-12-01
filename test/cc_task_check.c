@@ -149,6 +149,7 @@ static void test_dollar(void)
 
 static void test_copy_dispose(void)
 {
+#if CC_CFG_RUNTIME_CHK
     __block int shared = 0x42;
     static CC_ALIGN(16) cc_u8 mem[64];
     cc_task_func blk = CC_TASK(t)
@@ -167,6 +168,7 @@ static void test_copy_dispose(void)
     }
 
     CHECK(cc_task_init(mem, sizeof(mem), blk) == NULL);
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -209,7 +211,9 @@ static void test_exec(void)
     big_ctx big = {{ 0 }};
     probe_ctx small = { 1, 0x21 };
     probe_ctx other = { 4, 0x31 };
+#if CC_CFG_RUNTIME_CHK
     struct { cc_u8 pad[120]; } oversized = {{ 0 }};
+#endif
     cc_task_t *t = cc_task_init(mem, sizeof(mem), CC_TASK(t)
     {
         CC_BEGIN(t);
@@ -241,11 +245,13 @@ static void test_exec(void)
     CHECK(cc_task_ended(t) == CC_FALSE);
     CHECK(CC_CTX(t, probe_ctx)->step == 5);
 
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_task_exec(t, CC_TASK(t)
     {
         CC_BEGIN(t);
         CC_END(t, oversized.pad[0]);
     }) == cc_tr_error);                         // too large, current body is untouched
+#endif
     CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end);
     CHECK(cc_task_ret() == 0x31);
     CHECK(cc_task_ended(t) == CC_TRUE);          // retained storage remains inspectable
@@ -726,7 +732,9 @@ static void test_init(void)
     s_mem[0] = 0xAA;            // storage is still ours
     CHECK(s_mem[0] == 0xAA);
 
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_task_init(s_mem, need - 1, blk) == NULL);
+#endif
 }
 
 static int s_runner_step;

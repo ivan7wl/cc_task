@@ -874,10 +874,13 @@ Feature switches default to `1` and must be either `0` or `1`. Override them at 
 | `CC_CFG_TASK_BLOCK` | No closure tasks |
 | `CC_CFG_TASK_CONV` | No conventional tasks |
 | `CC_CFG_TASK_STACKFUL` | No stackful tasks. `cc_tstack_is_stackful()` remains available and always returns `CC_FALSE`; `cc_swap.h` is empty |
+| `CC_CFG_RUNTIME_CHK` | Skip public-API argument/task-state validation and selected internal runtime sanity checks. The caller must satisfy all preconditions; violations have undefined behavior |
 
 `CC_CFG_TASK_BLOCK=1` requires clang `-fblocks`; compilation fails when `__BLOCKS__` is unavailable.
 
 With `CC_CFG_TASK_STACKFUL=0`, no architecture assembly is used. Stackless coroutines require only LP64 or ILP32 (including Windows LLP64). When enabled, supported architectures are listed under ***Supported Platforms***.
+
+`CC_CFG_RUNTIME_CHK=0` is intended for trusted inputs and size- or speed-critical builds. Allocation failures are still handled, compile-time checks remain active, and control flow required for correct task execution is unchanged.
 
 ### `cc_port.h`
 

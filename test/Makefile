@@ -29,25 +29,30 @@ CC_CFG_USE_MALLOC  ?= 1
 CC_CFG_TASK_BLOCK    ?= 1
 CC_CFG_TASK_CONV     ?= 1
 CC_CFG_TASK_STACKFUL ?= 1   # on by default, the checks cover the swap asm
+CC_CFG_RUNTIME_CHK   ?= 1
 CFG_FLAGS   :=  -DCC_CFG_USE_MALLOC=$(CC_CFG_USE_MALLOC) \
                 -DCC_CFG_TASK_BLOCK=$(CC_CFG_TASK_BLOCK) \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
-                -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL)
+                -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL) \
+                -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 # same config with block off, for the "no -fblocks" check
 CFG_FLAGS_NB := -DCC_CFG_USE_MALLOC=$(CC_CFG_USE_MALLOC) \
                 -DCC_CFG_TASK_BLOCK=0 \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
-                -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL)
+                -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL) \
+                -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 # same config with stackful off, for the cc_swap check without the swap asm
 CFG_FLAGS_NS := -DCC_CFG_USE_MALLOC=$(CC_CFG_USE_MALLOC) \
                 -DCC_CFG_TASK_BLOCK=$(CC_CFG_TASK_BLOCK) \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
-                -DCC_CFG_TASK_STACKFUL=0
+                -DCC_CFG_TASK_STACKFUL=0 \
+                -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 # init-only build, with no allocator and no default port object
 CFG_FLAGS_NM := -DCC_CFG_USE_MALLOC=0 \
                 -DCC_CFG_TASK_BLOCK=$(CC_CFG_TASK_BLOCK) \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
-                -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL)
+                -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL) \
+                -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 
 # layout / data model checks for the other ABIs, no sysroot or libc needed
 CROSS       :=  x86_64-unknown-linux-gnu i386-unknown-linux-gnu x86_64-w64-windows-gnu \
@@ -146,10 +151,15 @@ ifeq ($(CC_CFG_USE_MALLOC),1)
 	@echo "[check] cc_tstack: CC_CFG_TASK_STACKFUL=0 declares and compiles nothing"
 endif
 ifeq ($(strip $(CC_CFG_TASK_STACKFUL)),1)
+ifeq ($(strip $(CC_CFG_RUNTIME_CHK)),1)
 	@$(OUT)/cc_tstack_guard_check; rc=$$?; if [ $$rc -ne 86 ]; then \
 		echo "[check] cc_tstack guard FAILED: outside yield returned $$rc instead of panic"; exit 1; \
 	fi
 	@echo "[check] cc_tstack guard: a plain task calling cc_tstack_* panics"
+else
+	@$(OUT)/cc_tstack_guard_check || { echo "[check] cc_tstack guard (no runtime checks) FAILED"; exit 1; }
+	@echo "[check] cc_tstack guard: CC_CFG_RUNTIME_CHK=0, nothing to check"
+endif
 else
 	@$(OUT)/cc_tstack_guard_check || { echo "[check] cc_tstack guard (no stackful) FAILED"; exit 1; }
 	@echo "[check] cc_tstack guard: CC_CFG_TASK_STACKFUL=0, nothing to check"

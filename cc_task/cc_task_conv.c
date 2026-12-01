@@ -6,6 +6,8 @@
 
 #if CC_CFG_TASK_CONV
 
+#define CHK (1 && CC_CFG_RUNTIME_CHK)
+
 //--------------------------------------------------------------------------------------------------------
 // internal api
 
@@ -38,7 +40,7 @@ static cc_task_t *_cc_tconv_init(cc_task_t *t, cc_tconv_func func, CC_NULLABLE c
 #if CC_CFG_USE_MALLOC
 cc_task_t *cc_tconv_new(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
-    if (CC_UNLIKELY(ctx_size > 0xFFFFu)) // ctx_size is a cc_u16
+    if (CC_UNLIKELY(CHK && ctx_size > 0xFFFFu)) // ctx_size is a cc_u16
     {
         return CC_NULL;
     }
@@ -56,8 +58,8 @@ cc_task_t *cc_tconv_new(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size
 cc_task_t *cc_tconv_init(void *mem, cc_size size, cc_tconv_func func,
                          CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
-    if (CC_UNLIKELY(ctx_size > 0xFFFFu || size < CC_TASK_SIZE(ctx_size) ||
-                    !CC_IS_ALIGNED(mem, CC_ALIGNOF(cc_task_t))))
+    if (CC_UNLIKELY(CHK && (ctx_size > 0xFFFFu || size < CC_TASK_SIZE(ctx_size) ||
+                            !CC_IS_ALIGNED(mem, CC_ALIGNOF(cc_task_t)))))
     {
         return CC_NULL;
     }
@@ -68,7 +70,7 @@ cc_task_t *cc_tconv_init(void *mem, cc_size size, cc_tconv_func func,
 cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
                       CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
-    if (CC_UNLIKELY(cc_tstack_is_stackful(t) || ctx_size > t->ctx_size))
+    if (CC_UNLIKELY(CHK && (cc_tstack_is_stackful(t) || ctx_size > t->ctx_size)))
     {
         return cc_tr_error; // stackful, or ctx does not fit: leave the task untouched
     }

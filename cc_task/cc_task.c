@@ -3,6 +3,8 @@
 #include "cc_task.h"
 #include "cc_port.h"
 
+#define CHK (1 && CC_CFG_RUNTIME_CHK)
+
 //--------------------------------------------------------------------------------------------------------
 // internals
 
@@ -16,13 +18,13 @@ unsigned char CC_WEAK _NSConcreteGlobalBlock[0];
 static cc_size _cc_ctx_bytes(cc_task_func blk)
 {
     const cc_blk_t *src = (const cc_blk_t *)(void *)blk;
-    if (CC_UNLIKELY(src->flags & (1 << 25))) // BLOCK_HAS_COPY_DISPOSE
+    if (CC_UNLIKELY(CHK && (src->flags & (1 << 25)))) // BLOCK_HAS_COPY_DISPOSE
     {
         return (cc_size)-1;
     }
 
     cc_size n = (cc_size)(src->desc->size - sizeof(cc_blk_t));
-    return CC_UNLIKELY(n > 0xFFFFu) ? (cc_size)-1 : n;
+    return CC_UNLIKELY(CHK && n > 0xFFFFu) ? (cc_size)-1 : n;
 }
 
 static cc_task_t *_cc_task_init(cc_task_t *t, cc_size n, cc_task_func blk, cc_tf_e flags)
@@ -85,14 +87,14 @@ cc_tr_e cc_task_end(cc_task_t *t)
 cc_size cc_task_size(cc_task_func blk)
 {
     cc_size n = _cc_ctx_bytes(blk);
-    return CC_UNLIKELY(n == (cc_size)-1) ? 0 : CC_TASK_SIZE(n);
+    return CC_UNLIKELY(CHK && n == (cc_size)-1) ? 0 : CC_TASK_SIZE(n);
 }
 
 #if CC_CFG_USE_MALLOC
 cc_task_t *cc_task_new(cc_task_func blk)
 {
     cc_size n = _cc_ctx_bytes(blk);
-    if (CC_UNLIKELY(n == (cc_size)-1))
+    if (CC_UNLIKELY(CHK && n == (cc_size)-1))
     {
         return CC_NULL;
     }
@@ -110,8 +112,8 @@ cc_task_t *cc_task_new(cc_task_func blk)
 cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk)
 {
     cc_size n = _cc_ctx_bytes(blk);
-    if (CC_UNLIKELY(n == (cc_size)-1 || size < CC_TASK_SIZE(n) ||
-                    !CC_IS_ALIGNED(mem, CC_ALIGNOF(cc_task_t))))
+    if (CC_UNLIKELY(CHK && (n == (cc_size)-1 || size < CC_TASK_SIZE(n) ||
+                            !CC_IS_ALIGNED(mem, CC_ALIGNOF(cc_task_t)))))
     {
         return CC_NULL;
     }
@@ -122,7 +124,7 @@ cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk)
 cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk)
 {
     cc_size n = _cc_ctx_bytes(blk);
-    if (CC_UNLIKELY(cc_tstack_is_stackful(t) || n == (cc_size)-1 || n > t->ctx_size))
+    if (CC_UNLIKELY(CHK && (cc_tstack_is_stackful(t) || n == (cc_size)-1 || n > t->ctx_size)))
     {
         return cc_tr_error; // stackful, or ctx does not fit: leave the task untouched
     }

@@ -69,11 +69,15 @@ static CC_ALIGN(16) cc_u8 s_mem[64];
 
 static void test_conv_init(void)
 {
+#if CC_CFG_RUNTIME_CHK
     cc_size    need = CC_TASK_SIZE(sizeof(conv_ctx));
+#endif
     cc_task_t *t    = cc_tconv_init(s_mem, sizeof(s_mem), body, CC_NULL, sizeof(conv_ctx));
 
     CHECK(t);
+#if CC_CFG_RUNTIME_CHK
     CHECK(!cc_tconv_init(s_mem, need - 1, body, CC_NULL, sizeof(conv_ctx)));
+#endif
     CHECK(CTX(t)->step == 0);       // NULL ctx keeps the zero-fill behavior
 
     CTX(t)->rc = 0x21;
@@ -142,7 +146,9 @@ static void test_conv_exec(void)
     static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(conv_ctx))];
     conv_ctx initial = { 2, 0x41 };
     conv_ctx replacement = { 20, 0x51 };
+#if CC_CFG_RUNTIME_CHK
     struct { cc_u8 data[sizeof(conv_ctx) + 1]; } too_big = {{ 0 }};
+#endif
     cc_task_t *t = cc_tconv_init(mem, sizeof(mem), body, &initial, sizeof(initial));
 
     CHECK(t);
@@ -157,8 +163,10 @@ static void test_conv_exec(void)
     CHECK(CTX(t)->step == 31);
     CHECK(cc_task_ended(t) == CC_FALSE);
 
+#if CC_CFG_RUNTIME_CHK
     CHECK(cc_tconv_exec(t, body, &too_big, sizeof(too_big)) == cc_tr_error);
-    CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end); // rejected exec left the body and ctx intact
+#endif
+    CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end); // current body and ctx remain intact
     CHECK(CTX(t)->step == 32);
     CHECK(cc_task_ret() == 0x51);
 
