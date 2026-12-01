@@ -1,0 +1,280 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: host / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            arch: x86_64
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            arch: arm64
+          - name: windows-x86_64
+            os: windows-latest
+            arch: x86_64
+          - name: macos-intel
+            os: macos-26-intel
+            arch: x86_64
+          - name: macos-apple-silicon
+            os: macos-latest
+            arch: arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make
+
+      - name: Setup MSYS2 on Windows
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: clang64
+          update: true
+          install: clang make
+          path-type: minimal
+
+      - name: Verify host architecture on Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          uname -a
+          case "${{ matrix.arch }}" in
+            x86_64) test "$(uname -m)" = "x86_64" ;;
+            arm64) test "$(uname -m)" = "arm64" || test "$(uname -m)" = "aarch64" ;;
+          esac
+
+      - name: Run host checks on Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          make -C test check OUT=out_dir/default
+          make -C test check CC_CFG_USE_MALLOC=0 OUT=out_dir/no_malloc
+          make -C examples
+
+      - name: Run host checks on Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          make -C test check OUT=out_dir/default
+          make -C test check CC_CFG_USE_MALLOC=0 OUT=out_dir/no_malloc
+
+      - name: Run C and C++ echo smoke tests on Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          run_echo() {
+            local binary="$1"
+            local port="$2"
+            local log="${RUNNER_TEMP}/$(basename "$binary")-${port}.log"
+            local pid passed attempt
+
+            "$binary" server "$port" >"$log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+
+            passed=0
+            for attempt in 1 2 3 4 5; do
+              if "$binary" client 127.0.0.1 "$port" 8 64 2; then
+                passed=1
+                break
+              fi
+              sleep 1
+            done
+
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            trap - EXIT
+
+            if test "$passed" -ne 1; then
+              cat "$log"
+              return 1
+            fi
+          }
+
+          run_echo ./examples/echo 19080
+          run_echo ./examples/echo_cpp 19081
+
+  gcc:
+    name: gcc / ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GCC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make
+          gcc --version
+
+      - name: Run conventional and stackful checks with GCC
+        run: |
+          make -C test check \
+            CC=gcc \
+            CC_CFG_TASK_BLOCK=0 \
+            CFLAGS='-std=gnu11 -O2 -g -Wall -Wextra -Werror' \
+            OUT=out_dir/gcc
+
+      - name: Run no-allocator checks with GCC
+        run: |
+          make -C test check \
+            CC=gcc \
+            CC_CFG_TASK_BLOCK=0 \
+            CC_CFG_USE_MALLOC=0 \
+            CFLAGS='-std=gnu11 -O2 -g -Wall -Wextra -Werror' \
+            OUT=out_dir/gcc_no_malloc
+
+  windows_gcc:
+    name: gcc / windows-latest (MSYS2)
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2 with GCC
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            make
+          path-type: minimal
+
+      - name: Run conventional and stackful checks with GCC
+        shell: msys2 {0}
+        run: |
+          gcc --version
+          make -C test check \
+            CC=gcc \
+            CC_CFG_TASK_BLOCK=0 \
+            CFLAGS='-std=gnu11 -O2 -g -Wall -Wextra -Werror' \
+            OUT=out_dir/gcc
+
+      - name: Run no-allocator checks with GCC
+        shell: msys2 {0}
+        run: |
+          make -C test check \
+            CC=gcc \
+            CC_CFG_TASK_BLOCK=0 \
+            CC_CFG_USE_MALLOC=0 \
+            CFLAGS='-std=gnu11 -O2 -g -Wall -Wextra -Werror' \
+            OUT=out_dir/gcc_no_malloc
+
+  sanitizer:
+    name: sanitizer / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make
+
+      - name: Run ASan and UBSan checks
+        env:
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          make -C test check \
+            CFLAGS='-std=gnu11 -O1 -g -Wall -Wextra -Werror -fblocks -fno-omit-frame-pointer -fsanitize=address,undefined' \
+            CFLAGS_NB='-std=gnu11 -O1 -g -Wall -Wextra -Werror -fno-omit-frame-pointer -fsanitize=address,undefined' \
+            LDFLAGS='-fsanitize=address,undefined' \
+            OUT=out_dir/sanitizer
+
+  qemu_user:
+    name: qemu-user / arm-riscv
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and QEMU user mode
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld qemu-user
+
+      - name: Build and run freestanding checks in QEMU
+        run: |
+          mkdir -p test/out_dir/qemu
+
+          run_target() {
+            local target="$1"
+            local emulator="$2"
+            local name="$3"
+            local flags=(
+              -std=gnu11 -O2 -Wall -Wextra -Werror -fblocks -fno-builtin
+              -DCC_CFG_TASK_BLOCK=1 -DCC_CFG_TASK_CONV=0 -DCC_CFG_USE_MALLOC=0
+              -DCC_PORT_THREAD_LOCAL=
+              -Icc_task -fuse-ld=lld -nostdlib -static
+            )
+
+            clang "${flags[@]}" --target="$target" \
+              -o "test/out_dir/qemu/cc_swap_${name}" test/cc_swap_freestanding.c
+            clang "${flags[@]}" --target="$target" \
+              -o "test/out_dir/qemu/cc_block_${name}" \
+              test/cc_task_block_freestanding.c \
+              cc_task/cc_task.c cc_task/cc_task_stackful.c cc_task/cc_port.c
+
+            "$emulator" "test/out_dir/qemu/cc_swap_${name}"
+            "$emulator" "test/out_dir/qemu/cc_block_${name}"
+          }
+
+          run_target armv7-unknown-linux-gnueabihf qemu-arm armv7
+          run_target thumbv7-unknown-linux-gnueabihf qemu-arm thumbv7
+          run_target riscv64-unknown-linux-gnu qemu-riscv64 riscv64
+          run_target riscv32-unknown-linux-gnu qemu-riscv32 riscv32
+
+  cross:
+    name: cross / ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make
+
+      - name: Run cross-target code generation checks
+        run: make -C test cross OUT=out_dir/cross
