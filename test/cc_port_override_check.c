@@ -45,7 +45,7 @@ void cc_port_override_panic(const char *file, int line, const char *expr)
 
 int main(void)
 {
-    cc_task_t task;
+    static cc_task_t task; // the current-task slot retains this pointer
 
     CC_PORT_MEMSET(&task, 0, sizeof(task));
 

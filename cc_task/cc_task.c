@@ -14,6 +14,11 @@
 unsigned char CC_WEAK _NSConcreteStackBlock[0];
 unsigned char CC_WEAK _NSConcreteGlobalBlock[0];
 
+#ifdef _WIN32
+unsigned char CC_WEAK __imp__NSConcreteStackBlock[0];
+unsigned char CC_WEAK __imp__NSConcreteGlobalBlock[0];
+#endif
+
 // captured bytes of a block literal, (cc_size)-1 when it does not fit a cc_u16
 static cc_size _cc_ctx_bytes(cc_task_func blk)
 {

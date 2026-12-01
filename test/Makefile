@@ -24,6 +24,7 @@ OUT         :=  out_dir
 # stays defined even without -fblocks; force them off where the flag exists so the
 # "no -fblocks" negative check still means something
 BLOCKS_OFF  :=  $(shell printf 'int main(void){return 0;}\n' | $(CC) -x c -fno-blocks -fsyntax-only - >/dev/null 2>&1 && echo -fno-blocks)
+HAS_COND_UNINIT := $(shell printf 'int main(void){return 0;}\n' | $(CC) -x c -Wconditional-uninitialized -Werror=conditional-uninitialized -fsyntax-only - >/dev/null 2>&1 && echo 1)
 
 CC_CFG_USE_MALLOC  ?= 1
 CC_CFG_TASK_BLOCK    ?= 1
@@ -164,6 +165,7 @@ else
 	@$(OUT)/cc_tstack_guard_check || { echo "[check] cc_tstack guard (no stackful) FAILED"; exit 1; }
 	@echo "[check] cc_tstack guard: CC_CFG_TASK_STACKFUL=0, nothing to check"
 endif
+ifneq ($(HAS_COND_UNINIT),)
 	@if $(CC) $(CFG_FLAGS) $(CFLAGS) $(INC) -Wconditional-uninitialized -Werror=conditional-uninitialized \
 		-fsyntax-only $(TEST)/cc_suspend_warn_check.c 2>$(OUT)/suspend_warn.log; then \
 		echo "[check] suspend warn FAILED: stack local across a suspend point compiled"; exit 1; \
@@ -179,6 +181,9 @@ ifeq ($(CC_CFG_TASK_BLOCK),1)
 		cat $(OUT)/suspend_warn.log; exit 1; }
 endif
 	@echo "[check] suspend warn: stack local across yield/wait/until/while/trans/await errors"
+else
+	@echo "[check] suspend warn: skipped (-Wconditional-uninitialized unavailable)"
+endif
 
 cross:
 	@for t in $(CROSS); do \

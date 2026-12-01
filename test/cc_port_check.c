@@ -31,7 +31,7 @@ int main(void)
     CC_PORT_FREE(p);
 #endif
 
-    cc_task_t task;
+    static cc_task_t task; // the current-task slot retains this pointer
     if (CC_PORT_CURRENT_TASK() || CC_PORT_SET_CURRENT_TASK(&task) ||
         CC_PORT_CURRENT_TASK() != &task)
     {

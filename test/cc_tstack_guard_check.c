@@ -17,7 +17,7 @@ void cc_tstack_guard_panic(const char *file, int line, const char *expr)
 
 int main(void)
 {
-    cc_task_t plain;
+    static cc_task_t plain; // the current-task slot retains this pointer
 
     setvbuf(stdout, CC_NULL, _IONBF, 0);    // keep the trace visible when the guard fires
     CC_PORT_MEMSET(&plain, 0, sizeof(plain));

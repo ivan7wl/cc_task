@@ -316,6 +316,13 @@ static void test_self_abort_parent(void)
 //--------------------------------------------------------------------------------------------------------
 // exit from an arbitrary depth
 
+// GCC 12+ does not account for the non-returning stack switch in this
+// intentional recursion. Keep the suppression local to this test helper.
+#if defined(__GNUC__) && __GNUC__ >= 12 && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winfinite-recursion"
+#endif
+
 static void exit_from(int depth)
 {
     if (depth != 0)
@@ -324,6 +331,10 @@ static void exit_from(int depth)
     }
     cc_tstack_exit(0x77);
 }
+
+#if defined(__GNUC__) && __GNUC__ >= 12 && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 static cc_tr_e body_exit(cc_task_t *t, void *_, void *ctx)
 {

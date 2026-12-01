@@ -39,7 +39,7 @@ jobs:
             arch: arm64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Clang on Linux
         if: runner.os == 'Linux'
@@ -54,7 +54,7 @@ jobs:
         with:
           msystem: clang64
           update: true
-          install: clang make
+          install: clang lld make
           path-type: minimal
 
       - name: Verify host architecture on Unix
@@ -79,8 +79,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          make -C test check OUT=out_dir/default
-          make -C test check CC_CFG_USE_MALLOC=0 OUT=out_dir/no_malloc
+          make -C test check OUT=out_dir/default LDFLAGS=-fuse-ld=lld
+          make -C test check CC_CFG_USE_MALLOC=0 OUT=out_dir/no_malloc LDFLAGS=-fuse-ld=lld
 
       - name: Run C and C++ echo smoke tests on Unix
         if: runner.os != 'Windows'
@@ -124,7 +124,7 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install GCC
         run: |
@@ -155,7 +155,7 @@ jobs:
     timeout-minutes: 25
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup MSYS2 with GCC
         uses: msys2/setup-msys2@v2
@@ -200,7 +200,7 @@ jobs:
           - macos-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Clang on Linux
         if: runner.os == 'Linux'
@@ -210,14 +210,28 @@ jobs:
 
       - name: Run ASan and UBSan checks
         env:
-          ASAN_OPTIONS: abort_on_error=1:detect_leaks=1
+          ASAN_OPTIONS: abort_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
+          # macOS ASan has no LeakSanitizer; keep leak checks on Linux.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            ASAN_OPTIONS="${ASAN_OPTIONS}:detect_leaks=1"
+            export ASAN_OPTIONS
+          fi
+          # cc_swap changes stacks directly without ASan fiber annotations.
           make -C test check \
+            CC_CFG_TASK_STACKFUL=0 \
             CFLAGS='-std=gnu11 -O1 -g -Wall -Wextra -Werror -fblocks -fno-omit-frame-pointer -fsanitize=address,undefined' \
             CFLAGS_NB='-std=gnu11 -O1 -g -Wall -Wextra -Werror -fno-omit-frame-pointer -fsanitize=address,undefined' \
             LDFLAGS='-fsanitize=address,undefined' \
             OUT=out_dir/sanitizer
+          # UBSan does not need stack tracking, so keep stackful coverage.
+          make -C test check \
+            CC_CFG_TASK_STACKFUL=1 \
+            CFLAGS='-std=gnu11 -O1 -g -Wall -Wextra -Werror -fblocks -fno-omit-frame-pointer -fsanitize=undefined' \
+            CFLAGS_NB='-std=gnu11 -O1 -g -Wall -Wextra -Werror -fno-omit-frame-pointer -fsanitize=undefined' \
+            LDFLAGS='-fsanitize=undefined' \
+            OUT=out_dir/ubsan
 
   qemu_user:
     name: qemu-user / arm-riscv
@@ -225,7 +239,7 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Clang and QEMU user mode
         run: |
@@ -269,7 +283,7 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Clang
         run: |

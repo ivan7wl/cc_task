@@ -51,8 +51,9 @@
 #define CC_LIKELY(x)                __builtin_expect(!!(x), 1)
 #define CC_UNLIKELY(x)              __builtin_expect(!!(x), 0)
 
-// suppress the unused warning of every argument, the arguments are read, so
-// pass plain variables or expressions without side effects
-#define CC_UNUSED(x, ...)           (void)((void)(x), ##__VA_ARGS__)
+// suppress the unused warning of every argument without evaluating them
+// the call appears only in an unevaluated sizeof context
+char cc_unused_args_sink(int, ...);
+#define CC_UNUSED(...)              ((void)sizeof(cc_unused_args_sink(0, __VA_ARGS__)))
 
 #endif // CC_HELPER_H
