@@ -36,7 +36,7 @@ static cc_task_t *plain_new(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_
     }
 
     cc_task_t *t = (cc_task_t *)CC_PORT_MALLOC(CC_TASK_SIZE(ctx_size));
-    if (t == CC_NULL)
+    if (!t)
     {
         return CC_NULL;
     }
@@ -49,7 +49,7 @@ static cc_task_t *plain_new(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_
     CC_LC_INIT(t->lc);
     if (ctx_size != 0)
     {
-        if (ctx != CC_NULL)
+        if (ctx)
         {
             CC_PORT_MEMCPY(t->ctx, ctx, ctx_size);
         }
@@ -122,8 +122,8 @@ static void test_basic(void)
     ctx_t      initial = { 0x10, 0x1234 };
     cc_task_t *t       = cc_tstack_conv_new(body_basic, &initial, sizeof(initial), 4096);
 
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -142,7 +142,7 @@ static void test_basic(void)
     CHECK(cc_task_resume(&t) == cc_tr_wait);
     CHECK(CTX(t)->step == 0x12);
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_basic_step == 0x13);
     CHECK(cc_task_ret() == 0x1234);
 }
@@ -171,8 +171,8 @@ static void test_abort(void)
 {
     cc_task_t *t = cc_tstack_conv_new(body_wait_abort, CC_NULL, sizeof(ctx_t), 2048);
 
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -185,15 +185,15 @@ static void test_abort(void)
     CHECK(s_abort_step == 0);               // no cleanup before the owner resumes it
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_abort_step == 2);
 }
 
 static void test_abort_before_start(void)
 {
     cc_task_t *t = cc_tstack_conv_new(body_wait_abort, CC_NULL, sizeof(ctx_t), 2048);
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -201,7 +201,7 @@ static void test_abort_before_start(void)
     s_abort_step = 0;
     cc_task_abort(t);
     CHECK(cc_task_resume(&t) == cc_tr_end); // owner-side end must not trigger the CC_END guard
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_abort_step == 0);                 // the body never entered
 }
 
@@ -229,15 +229,15 @@ static void test_abort_inside(void)
     cc_task_t *kept = cc_tstack_conv_init(mem, sizeof(mem), body_self_abort, CC_NULL, sizeof(ctx_t));
     cc_task_t *t    = kept;
 
-    CHECK(kept != CC_NULL);
-    if (kept == CC_NULL)
+    CHECK(kept);
+    if (!kept)
     {
         return;
     }
 
     s_self_abort_step = 0;
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_self_abort_step == 2);
     CHECK(cc_task_ended(kept) == CC_TRUE);
     CHECK(cc_task_aborted(kept) == CC_TRUE);
@@ -285,8 +285,8 @@ static void test_self_abort_parent(void)
 
     s_abort_child = cc_tstack_conv_new(body_end_only, CC_NULL, 0, 2048);
     parent        = plain_new(body_abort_parent, &initial, sizeof(initial));
-    CHECK(s_abort_child != CC_NULL && parent != CC_NULL);
-    if (s_abort_child == CC_NULL || parent == CC_NULL)
+    CHECK(s_abort_child && parent);
+    if (!s_abort_child || !parent)
     {
         return;
     }
@@ -294,13 +294,13 @@ static void test_self_abort_parent(void)
     s_abort_parent_step = 0;
     cur                 = parent;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
     CHECK(s_abort_parent_step == 1);            // plain cc_tr_end is not an abort
 
     s_abort_child = cc_tstack_conv_new(body_mark_abort, CC_NULL, 0, 2048);
     parent        = plain_new(body_abort_parent, &initial, sizeof(initial));
-    CHECK(s_abort_child != CC_NULL && parent != CC_NULL);
-    if (s_abort_child == CC_NULL || parent == CC_NULL)
+    CHECK(s_abort_child && parent);
+    if (!s_abort_child || !parent)
     {
         return;
     }
@@ -308,7 +308,7 @@ static void test_self_abort_parent(void)
     s_abort_parent_step = 0;
     cur                 = parent;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
     CHECK(s_abort_parent_step == 2);            // the flag, not the return code, aborts the parent
     CHECK(cc_task_ret() == 0x92);
 }
@@ -337,14 +337,14 @@ static void test_exit(void)
 {
     cc_task_t *t = cc_tstack_conv_new(body_exit, CC_NULL, sizeof(ctx_t), 2048);
 
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(cc_task_ret() == 0x77);
 }
 
@@ -410,8 +410,8 @@ static void test_trans(void)
     s_peer   = plain_new(peer_body, CC_NULL, sizeof(ctx_t));
     s_target = cc_tstack_conv_new(target_body, CC_NULL, sizeof(ctx_t), 4096);
 
-    CHECK(src != CC_NULL && s_peer != CC_NULL && s_target != CC_NULL);
-    if (src == CC_NULL || s_peer == CC_NULL || s_target == CC_NULL)
+    CHECK(src && s_peer && s_target);
+    if (!src || !s_peer || !s_target)
     {
         return;
     }
@@ -423,7 +423,7 @@ static void test_trans(void)
 
     cur = src;                                      // resume the source independently
     CHECK(cc_task_resume(&cur) == cc_tr_end);       // it transfers to the peer, which ends
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
     CHECK(s_peer_step == 2);
     CHECK(cc_task_ret() == 0x33);
 
@@ -432,11 +432,11 @@ static void test_trans(void)
     CHECK(cur == s_target);
 
     CHECK(cc_task_resume(&cur) == cc_tr_end);       // the target ended and was released
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
 
     cur = src;                                      // the source is parked at its transfer
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
     CHECK(s_src_step == 4);
 }
 
@@ -447,8 +447,8 @@ static void test_trans_abort(void)
 
     s_peer = plain_new(peer_body, CC_NULL, sizeof(ctx_t));
     src    = cc_tstack_conv_new(body_trans, CC_NULL, sizeof(ctx_t), 4096);
-    CHECK(src != CC_NULL && s_peer != CC_NULL);
-    if (src == CC_NULL || s_peer == CC_NULL)
+    CHECK(src && s_peer);
+    if (!src || !s_peer)
     {
         return;
     }
@@ -463,7 +463,7 @@ static void test_trans_abort(void)
 
     cur = src;
     CHECK(cc_task_resume(&cur) == cc_tr_end);     // the owner drives the actual abort
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
     CHECK(s_src_step == -1);                        // cc_tstack_eh() entered the cleanup label
 
     cc_task_free(s_peer);                           // the peer is still alive and parked
@@ -520,20 +520,20 @@ static void test_resume_ended(void)
     cc_task_t *kept    = cc_tstack_conv_init(mem, sizeof(mem), body_return, &initial, sizeof(initial));
     cc_task_t *cur     = kept;
 
-    CHECK(kept != CC_NULL);
-    if (kept == CC_NULL)
+    CHECK(kept);
+    if (!kept)
     {
         return;
     }
 
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && cc_task_current() == CC_NULL);
+    CHECK(!cur && !cc_task_current());
     CHECK(cc_task_ended(kept) == CC_TRUE && CTX(kept)->step == 5);
 
     // retained storage remains inspectable, but must not stay registered as current
     cur = kept;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && cc_task_current() == CC_NULL);
+    CHECK(!cur && !cc_task_current());
     CHECK(CTX(kept)->step == 5);                    // the finished body did not run again
 }
 
@@ -546,8 +546,8 @@ static void test_trans_abort_before_start(void)
     cc_task_t *source      = chain_new(target, &source_step);
     cc_task_t *cur;
 
-    CHECK(target != CC_NULL && source != CC_NULL);
-    if (target == CC_NULL || source == CC_NULL)
+    CHECK(target && source);
+    if (!target || !source)
     {
         return;
     }
@@ -555,14 +555,14 @@ static void test_trans_abort_before_start(void)
     cc_task_abort(target);
     cur = source;
     CHECK(cc_task_resume(&cur) == cc_tr_end);       // the target wrapper ends it on the owner stack
-    CHECK(cur == CC_NULL && cc_task_current() == CC_NULL);
+    CHECK(!cur && !cc_task_current());
     CHECK(cc_task_ended(target) == CC_TRUE && cc_task_aborted(target) == CC_TRUE);
-    CHECK(target->next == CC_NULL && CTX(target)->step == 7); // the target body never ran
+    CHECK(!target->next && CTX(target)->step == 7); // the target body never ran
     CHECK(source_step == 1);                        // the source stays parked at its transfer
 
     cur = source;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && source_step == 2);      // the source can still continue and finish
+    CHECK(!cur && source_step == 2);      // the source can still continue and finish
 }
 
 static int s_end_macro_step;
@@ -582,14 +582,14 @@ static void test_end_macro(void)
     ctx_t initial = { 7, 0x68 };
     cc_task_t *t = cc_tstack_conv_new(body_end_macro, &initial, sizeof(initial), 2048);
 
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);                    // released by the wrapper, not on the task stack
+    CHECK(!t);                    // released by the wrapper, not on the task stack
     CHECK(s_end_macro_step == 8);
     CHECK(cc_task_ret() == 0x68);           // CC_END's value survives the swap
 }
@@ -597,10 +597,10 @@ static void test_end_macro(void)
 static void test_size_limits(void)
 {
     // Invalid sizes must be rejected before allocation or touching the task memory.
-    CHECK(cc_tstack_conv_new(body_return, CC_NULL, 0, 0) == CC_NULL);
-    CHECK(cc_tstack_conv_new(body_return, CC_NULL, 0, (cc_size)-1) == CC_NULL);
-    CHECK(cc_tstack_conv_new(body_return, CC_NULL, 0, (cc_size)-15) == CC_NULL); // total-size overflow
-    CHECK(cc_tstack_conv_new(body_return, CC_NULL, (cc_size)-1, 16) == CC_NULL);
+    CHECK(!cc_tstack_conv_new(body_return, CC_NULL, 0, 0));
+    CHECK(!cc_tstack_conv_new(body_return, CC_NULL, 0, (cc_size)-1));
+    CHECK(!cc_tstack_conv_new(body_return, CC_NULL, 0, (cc_size)-15)); // total-size overflow
+    CHECK(!cc_tstack_conv_new(body_return, CC_NULL, (cc_size)-1, 16));
 }
 
 static void test_trans_chain(void)
@@ -616,8 +616,8 @@ static void test_trans_chain(void)
     s_peer = plain_new(peer_body, CC_NULL, sizeof(ctx_t));
     b      = chain_new(s_peer, &b_step);
     a      = chain_new(b, &a_step);
-    CHECK(a != CC_NULL && b != CC_NULL && s_peer != CC_NULL);
-    if (a == CC_NULL || b == CC_NULL || s_peer == CC_NULL)
+    CHECK(a && b && s_peer);
+    if (!a || !b || !s_peer)
     {
         return;
     }
@@ -627,22 +627,22 @@ static void test_trans_chain(void)
     CHECK(cur == s_peer);
     CHECK(a_step == 1 && b_step == 1 && s_peer_step == 1);
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && cc_task_ret() == 0x33);
+    CHECK(!cur && cc_task_ret() == 0x33);
 
     cur = b;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && b_step == 2);
+    CHECK(!cur && b_step == 2);
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 2);
+    CHECK(!cur && a_step == 2);
 
     // A -> B -> C, all stackful: C yields and ends through A's wrapper
     a_step  = b_step = 0;
     s_target = cc_tstack_conv_new(target_body, CC_NULL, sizeof(ctx_t), 4096);
     b        = chain_new(s_target, &b_step);
     a        = chain_new(b, &a_step);
-    CHECK(a != CC_NULL && b != CC_NULL && s_target != CC_NULL);
-    if (a == CC_NULL || b == CC_NULL || s_target == CC_NULL)
+    CHECK(a && b && s_target);
+    if (!a || !b || !s_target)
     {
         return;
     }
@@ -651,31 +651,31 @@ static void test_trans_chain(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cur == s_target && a_step == 1 && b_step == 1);
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL);
+    CHECK(!cur);
 
     cur = b;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && b_step == 2);
+    CHECK(!cur && b_step == 2);
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 2);
+    CHECK(!cur && a_step == 2);
 
     // the transfer target exits from depth, then the source is resumed separately
     a_step = 0;
     b      = cc_tstack_conv_new(body_exit, CC_NULL, 0, 4096);
     a      = chain_new(b, &a_step);
-    CHECK(a != CC_NULL && b != CC_NULL);
-    if (a == CC_NULL || b == CC_NULL)
+    CHECK(a && b);
+    if (!a || !b)
     {
         return;
     }
 
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 1 && cc_task_ret() == 0x77);
+    CHECK(!cur && a_step == 1 && cc_task_ret() == 0x77);
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 2);
+    CHECK(!cur && a_step == 2);
 }
 
 static void test_trans_cycle(void)
@@ -689,8 +689,8 @@ static void test_trans_cycle(void)
     // A -> B -> A: A ends first, B remains parked at its own transfer
     b = chain_new(CC_NULL, &b_step);
     a = chain_new(b, &a_step);
-    CHECK(a != CC_NULL && b != CC_NULL);
-    if (a == CC_NULL || b == CC_NULL)
+    CHECK(a && b);
+    if (!a || !b)
     {
         return;
     }
@@ -698,11 +698,11 @@ static void test_trans_cycle(void)
 
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 2 && b_step == 1);
+    CHECK(!cur && a_step == 2 && b_step == 1);
 
     cur = b;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && b_step == 2);
+    CHECK(!cur && b_step == 2);
 }
 
 static void test_trans_retain(void)
@@ -721,15 +721,15 @@ static void test_trans_retain(void)
     ac.next = b;
     ac.step = &a_step;
     a       = cc_tstack_conv_init(ma, sizeof(ma), body_chain, &ac, sizeof(ac));
-    CHECK(a != CC_NULL && b != CC_NULL);
-    if (a == CC_NULL || b == CC_NULL)
+    CHECK(a && b);
+    if (!a || !b)
     {
         return;
     }
 
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 1);
+    CHECK(!cur && a_step == 1);
     CHECK(cc_task_ended(b) == CC_TRUE && CTX(b)->step == 1);
 
     bc = *CTX(b);
@@ -738,7 +738,7 @@ static void test_trans_retain(void)
 
     cur = a;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(cur == CC_NULL && a_step == 2);
+    CHECK(!cur && a_step == 2);
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -769,8 +769,8 @@ static void test_exec(void)
     cc_task_t  *plain;
 
     t = cc_tstack_conv_new(body_basic, &initial, sizeof(initial), 2048);
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -786,12 +786,12 @@ static void test_exec(void)
     CHECK(cc_tstack_canary_hit(t) == CC_FALSE);     // the mark was rewritten
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_exec_step == 25);
     CHECK(cc_task_ret() == 25);
 
     plain = plain_new(body_exec, CC_NULL, sizeof(ctx_t));       // a plain task is rejected
-    CHECK(plain != CC_NULL);
+    CHECK(plain);
     CHECK(cc_tstack_is_stackful(plain) == CC_FALSE);            // and it says so
     CHECK(cc_tstack_conv_exec(plain, body_exec, CC_NULL, 0) == cc_tr_error);
     cc_task_free(plain);                         // still live: manual discard is allowed
@@ -809,15 +809,15 @@ static void test_init(void)
     ctx_t      initial = { 2, 0x22 };
     cc_task_t *t;
 
-    CHECK(cc_tstack_conv_init(s_mem + 4, TSTACK_BLOCK - 4, body_basic, CC_NULL,
-                              sizeof(ctx_t)) == CC_NULL);       // not 8 byte aligned
-    CHECK(cc_tstack_conv_init(s_mem, 64, body_basic, CC_NULL,
-                              sizeof(ctx_t)) == CC_NULL);       // no room for a stack
+    CHECK(!cc_tstack_conv_init(s_mem + 4, TSTACK_BLOCK - 4, body_basic, CC_NULL,
+                              sizeof(ctx_t)));       // not 8 byte aligned
+    CHECK(!cc_tstack_conv_init(s_mem, 64, body_basic, CC_NULL,
+                              sizeof(ctx_t)));       // no room for a stack
 
     t = cc_tstack_conv_init(s_mem, TSTACK_BLOCK, body_basic, &initial, sizeof(initial));
     CHECK(t == (cc_task_t *)(void *)s_mem);
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -828,15 +828,15 @@ static void test_init(void)
     CHECK(cc_task_resume(&t) == cc_tr_yield);
     CHECK(cc_task_resume(&t) == cc_tr_wait);
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(cc_task_ret() == 0x22);
     CHECK(cc_task_ended((cc_task_t *)(void *)s_mem) == CC_TRUE); // retained storage remains ours
 
     // 8 byte aligned, not 16: the control block is aligned inside the ctx area
     t = cc_tstack_conv_init(s_mem + 8, TSTACK_BLOCK - 8, body_basic, &initial, sizeof(initial));
     CHECK(t == (cc_task_t *)(void *)(s_mem + 8));
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -848,7 +848,7 @@ static void test_init(void)
     CHECK(cc_task_resume(&t) == cc_tr_yield);
     CHECK(cc_task_resume(&t) == cc_tr_wait);
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(cc_task_ret() == 0x22);
 }
 
@@ -882,7 +882,7 @@ static void test_block(void)
     CHECK(cc_tstack_size(0, blk) == 0);
     CHECK(cc_tstack_size((cc_size)-1, blk) == 0);
     CHECK(cc_tstack_size((cc_size)-15, blk) == 0);  // total-size overflow
-    CHECK(cc_tstack_new(0, blk) == CC_NULL);
+    CHECK(!cc_tstack_new(0, blk));
     CHECK(head != 0);
     CHECK(head > cc_task_size(blk));                // a cc_task_t plus the control block
     CHECK(head - cc_task_size(blk) < 64);           // 15 pad plus 32 block plus rounding
@@ -891,8 +891,8 @@ static void test_block(void)
 
     t = cc_tstack_new(4096, blk);
 
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }
@@ -908,7 +908,7 @@ static void test_block(void)
     CHECK(cc_tstack_canary_hit(t) == CC_TRUE);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_blk == 14);                             // the captured copy survived
 
     s_blk = 0;
@@ -922,8 +922,8 @@ static void test_block(void)
         return cc_tr_end;
     });
 
-    CHECK(t != CC_NULL);
-    if (t == CC_NULL)
+    CHECK(t);
+    if (!t)
     {
         return;
     }

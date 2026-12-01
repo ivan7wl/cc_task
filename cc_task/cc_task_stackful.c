@@ -108,19 +108,19 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
     }
 
     void *sp = ts->saved; // my own resume point, NULL before the first run
-    if (CC_UNLIKELY(t->lc == CC_LC_ABORT && sp == CC_NULL))
+    if (CC_UNLIKELY(t->lc == CC_LC_ABORT && !sp))
     {
         CC_PORT_SET_CURRENT_TASK(CC_NULL); // owner stack: cc_task_end() is allowed here
         return cc_task_end(t);             // aborted before it ever ran, nothing to unwind
     }
 
     ts->running = CC_TRUE;
-    if (CC_LIKELY(sp != CC_NULL))
+    if (CC_LIKELY(sp))
     {
         _cc_tstack_check_sp(ts, sp);
     }
 
-    cc_tr_e code = (cc_tr_e)(cc_uintptr)(CC_UNLIKELY(sp == CC_NULL)
+    cc_tr_e code = (cc_tr_e)(cc_uintptr)(CC_UNLIKELY(!sp)
                    ? cc_swap_start(&ts->saved, ts->stack + ts->size, ts->size, _cc_tstack_entry, t)
                    : cc_swap(&ts->saved, sp, (void *)(cc_uintptr)cc_tr_yield));
 
@@ -191,7 +191,7 @@ static void _cc_tstack_ctx_fill(cc_task_t *t, CC_NULLABLE const void *ctx, cc_si
 {
     if (n != 0)
     {
-        if (ctx != CC_NULL)
+        if (ctx)
         {
             CC_PORT_MEMCPY(t->ctx, ctx, n);
         }
@@ -278,7 +278,7 @@ cc_task_t *cc_tstack_new(cc_size stack_size, cc_task_func blk)
     }
 
     cc_task_t *t = (cc_task_t *)CC_PORT_MALLOC(size);
-    if (CC_UNLIKELY(t == CC_NULL))
+    if (CC_UNLIKELY(!t))
     {
         return CC_NULL;
     }
@@ -336,7 +336,7 @@ cc_task_t *cc_tstack_conv_new(cc_tconv_func func, CC_NULLABLE const void *ctx,
 {
     cc_size    size = _cc_tstack_max_size(ctx_size, stack_size);
     cc_task_t *t    = CC_UNLIKELY(size == 0) ? CC_NULL : (cc_task_t *)CC_PORT_MALLOC(size);
-    if (CC_UNLIKELY(t == CC_NULL))
+    if (CC_UNLIKELY(!t))
     {
         return CC_NULL;
     }
@@ -429,7 +429,7 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     }
 
     void *sp = to->saved; // the target's resume point, read before overwriting
-    if (CC_UNLIKELY(next->lc == CC_LC_ABORT && sp == CC_NULL))
+    if (CC_UNLIKELY(next->lc == CC_LC_ABORT && !sp))
     {
         // no target stack exists yet, so its wrapper must end it on the owner stack
         return _cc_tstack_trans_owner(t, from, next);
@@ -440,7 +440,7 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     from->running = CC_FALSE;
     CC_PORT_SET_CURRENT_TASK(next);
 
-    if (CC_LIKELY(sp != CC_NULL))
+    if (CC_LIKELY(sp))
     {
         _cc_tstack_check_sp(to, sp);
         cc_swap(&from->saved, sp, (void *)(cc_uintptr)cc_tr_yield);

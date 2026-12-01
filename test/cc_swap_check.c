@@ -76,7 +76,7 @@ static int check_swap(void)
 
     ret = cc_swap_start(&s_owner, top, sizeof(s_swap_stack), check_swap_entry,
                         (void *)(cc_uintptr)0x11);
-    if (ret != (void *)(cc_uintptr)0x21 || s_task == CC_NULL || marker != 0x89ABCDEF)
+    if (ret != (void *)(cc_uintptr)0x21 || !s_task || marker != 0x89ABCDEF)
     {
         return 1;
     }

@@ -22,7 +22,7 @@ static cc_task_t *_cc_tconv_init(cc_task_t *t, cc_tconv_func func, CC_NULLABLE c
 
     if (n != 0)
     {
-        if (ctx != CC_NULL)
+        if (ctx)
         {
             CC_PORT_MEMCPY(t->ctx, ctx, n);
         }
@@ -44,7 +44,7 @@ cc_task_t *cc_tconv_new(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size
     }
 
     cc_task_t *t = (cc_task_t *)CC_PORT_MALLOC(CC_TASK_SIZE(ctx_size));
-    if (CC_UNLIKELY(t == CC_NULL))
+    if (CC_UNLIKELY(!t))
     {
         return CC_NULL;
     }
@@ -79,7 +79,7 @@ cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
 
     if (ctx_size != 0)
     {
-        if (ctx != CC_NULL)
+        if (ctx)
         {
             CC_PORT_MEMCPY(t->ctx, ctx, ctx_size);
         }

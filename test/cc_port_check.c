@@ -18,7 +18,7 @@ int main(void)
 #if CC_CFG_USE_MALLOC
     cc_u8 *p = (cc_u8 *)CC_PORT_MALLOC(16);
 
-    if (p == CC_NULL)
+    if (!p)
     {
         return 1;
     }
@@ -32,7 +32,7 @@ int main(void)
 #endif
 
     cc_task_t task;
-    if (CC_PORT_CURRENT_TASK() != CC_NULL || CC_PORT_SET_CURRENT_TASK(&task) != CC_NULL ||
+    if (CC_PORT_CURRENT_TASK() || CC_PORT_SET_CURRENT_TASK(&task) ||
         CC_PORT_CURRENT_TASK() != &task)
     {
         return 1;

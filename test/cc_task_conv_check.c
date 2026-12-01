@@ -44,7 +44,7 @@ static void test_conv(void)
     conv_ctx initial = { 3, 0x11 };
     cc_task_t *t = cc_tconv_new(body, &initial, sizeof(initial));
 
-    CHECK(t != CC_NULL);
+    CHECK(t);
     CHECK(t->ctx_size == sizeof(conv_ctx));
     CHECK(CTX(t)->step == 3);       // copied from initial
     CHECK(CTX(t)->rc == 0x11);
@@ -57,7 +57,7 @@ static void test_conv(void)
     CHECK(CTX(t)->step == 4);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_observed.step == 5);
     CHECK(cc_task_ret() == 0x11);
 }
@@ -72,8 +72,8 @@ static void test_conv_init(void)
     cc_size    need = CC_TASK_SIZE(sizeof(conv_ctx));
     cc_task_t *t    = cc_tconv_init(s_mem, sizeof(s_mem), body, CC_NULL, sizeof(conv_ctx));
 
-    CHECK(t != CC_NULL);
-    CHECK(cc_tconv_init(s_mem, need - 1, body, CC_NULL, sizeof(conv_ctx)) == CC_NULL);
+    CHECK(t);
+    CHECK(!cc_tconv_init(s_mem, need - 1, body, CC_NULL, sizeof(conv_ctx)));
     CHECK(CTX(t)->step == 0);       // NULL ctx keeps the zero-fill behavior
 
     CTX(t)->rc = 0x21;
@@ -116,11 +116,11 @@ static void test_conv_await(void)
     g_child = cc_tconv_new(child_body, CC_NULL, sizeof(conv_ctx));
     p       = cc_tconv_new(parent_body, CC_NULL, sizeof(conv_ctx));
 
-    CHECK(g_child != CC_NULL);
-    CHECK(p != CC_NULL);
+    CHECK(g_child);
+    CHECK(p);
 
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p == CC_NULL);
+    CHECK(!p);
     CHECK(s_observed.rc == 0x56);   // the child end value was copied before release
     CHECK(cc_task_ret() == 0x57);
 }
@@ -145,7 +145,7 @@ static void test_conv_exec(void)
     struct { cc_u8 data[sizeof(conv_ctx) + 1]; } too_big = {{ 0 }};
     cc_task_t *t = cc_tconv_init(mem, sizeof(mem), body, &initial, sizeof(initial));
 
-    CHECK(t != CC_NULL);
+    CHECK(t);
     t->flags |= cc_tf_abort;                       // exec starts a fresh body, not the old abort
     CHECK(cc_tconv_exec(t, exec_body, &replacement, sizeof(replacement)) == cc_tr_end);
     CHECK(cc_task_aborted(t) == CC_FALSE);

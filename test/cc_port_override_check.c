@@ -22,7 +22,7 @@ cc_port_task_slot_t *cc_port_override_slot(void)
 void *cc_port_override_malloc(cc_size n)
 {
     void *p = malloc(n);
-    if (p != CC_NULL)
+    if (p)
     {
         s_allocs++;
     }
@@ -50,7 +50,7 @@ int main(void)
     CC_PORT_MEMSET(&task, 0, sizeof(task));
 
     // cc_task_current() must go through CC_PORT_CURRENT_TASK() as well
-    if (CC_PORT_CURRENT_TASK() != CC_NULL || CC_PORT_SET_CURRENT_TASK(&task) != CC_NULL ||
+    if (CC_PORT_CURRENT_TASK() || CC_PORT_SET_CURRENT_TASK(&task) ||
         CC_PORT_CURRENT_TASK() != &task || cc_task_current() != &task)
     {
         printf("cc_port_override: accessor FAILED\n");
@@ -70,7 +70,7 @@ int main(void)
         CC_BEGIN(t);
         CC_END(t, 0x42);
     });
-    if (t == CC_NULL || cc_task_resume(&t) != cc_tr_end || t != CC_NULL ||
+    if (!t || cc_task_resume(&t) != cc_tr_end || t ||
         cc_task_ret() != 0x42 || s_allocs != 1 || s_frees != 1)
     {
         printf("cc_port_override: root auto free FAILED (alloc=%d free=%d)\n", s_allocs, s_frees);

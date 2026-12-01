@@ -68,7 +68,7 @@ CC_NORETURN void _start(void)
     void *top = s_stack + sizeof(s_stack);
     void *ret = cc_swap_start(&s_owner, top, sizeof(s_stack), swap_entry,
                                    (void *)(cc_uintptr)0x11);
-    if (ret != (void *)(cc_uintptr)0x21 || s_task == CC_NULL)
+    if (ret != (void *)(cc_uintptr)0x21 || !s_task)
     {
         process_exit(10);
     }

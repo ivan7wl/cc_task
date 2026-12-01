@@ -16,7 +16,7 @@ static cc_tr_e body(cc_task_t *t, void *_, void *ctx)
     CC_YIELD(t);
 
     s_steps++;
-    if (ctx == CC_NULL)
+    if (!ctx)
     {
         rc = 0xBAD;
     }

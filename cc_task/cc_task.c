@@ -60,7 +60,7 @@ cc_tr_e cc_task_end(cc_task_t *t)
     t->lc   = CC_LC_DONE;
     t->next = CC_NULL; // resuming the ended task again must not reach the parent
 
-    if (up == CC_NULL)
+    if (!up)
     {
         CC_PORT_SET_CURRENT_TASK(CC_NULL);
         cc_task_free(t);
@@ -98,7 +98,7 @@ cc_task_t *cc_task_new(cc_task_func blk)
     }
 
     cc_task_t *t = (cc_task_t *)CC_PORT_MALLOC(CC_TASK_SIZE(n));
-    if (CC_UNLIKELY(t == CC_NULL))
+    if (CC_UNLIKELY(!t))
     {
         return CC_NULL;
     }

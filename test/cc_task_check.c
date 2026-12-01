@@ -79,7 +79,7 @@ static void test_yield(void)
     CHECK(t != NULL);
     CHECK(t->ctx_size == sizeof(probe_ctx));
     CHECK(cc_task_ended(t) == CC_FALSE);
-    CHECK(cc_task_current() == CC_NULL);        // nothing ran on this thread yet
+    CHECK(!cc_task_current());        // nothing ran on this thread yet
 
     CHECK(cc_task_call(t, t, t->ctx) == cc_tr_yield);
     CHECK(CC_CTX(t, probe_ctx)->step == 1);
@@ -89,8 +89,8 @@ static void test_yield(void)
     CHECK(CC_CTX(t, probe_ctx)->step == 2);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);                         // the heap task was consumed
-    CHECK(cc_task_current() == CC_NULL);
+    CHECK(!t);                         // the heap task was consumed
+    CHECK(!cc_task_current());
     CHECK(s_probe.step == 3);
     CHECK(cc_task_ret() == 0x11);
 }
@@ -120,7 +120,7 @@ static void test_wait(void)
     CHECK(CC_CTX(t, probe_ctx)->step == 0);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 1);
     CHECK(cc_task_ret() == 0x31);
 }
@@ -140,7 +140,7 @@ static void test_dollar(void)
     });
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(cc_task_ret() == 7);
 }
 
@@ -196,7 +196,7 @@ static void test_big_ctx(void)
 
     CHECK(t->ctx_size == sizeof(big_ctx));
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(cc_task_ret() == 0x42);
 }
 
@@ -293,7 +293,7 @@ static void test_trans(void)
     CHECK(CC_CTX(a, probe_ctx)->step == 1);
 
     CHECK(cc_task_resume(&a) == cc_tr_end);       // a continues after CC_TRANS
-    CHECK(a == CC_NULL);
+    CHECK(!a);
     CHECK(s_probe.step == 2);
     CHECK(cc_task_ret() == 0x41);
 }
@@ -333,7 +333,7 @@ static void test_await(void)
     p       = new_parent();
 
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p == CC_NULL);                         // parent and child were both released
+    CHECK(!p);                         // parent and child were both released
     CHECK(s_probe.step == 0x55);
     CHECK(cc_task_ret() == 0x21);
 }
@@ -360,7 +360,7 @@ static void test_await_release(void)
     g_child = child;
 
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p == CC_NULL);
+    CHECK(!p);
     CHECK(s_probe.step == 0x66);
     CHECK(cc_task_ended(child) == CC_TRUE);         // released, but the storage is still ours
     CHECK(CC_CTX(child, probe_ctx)->step == 1);     // and its ctx is still readable
@@ -368,7 +368,7 @@ static void test_await_release(void)
 
     cc_task_t *resume = child;
     CHECK(cc_task_resume(&resume) == cc_tr_end);
-    CHECK(resume == CC_NULL);                       // must not resume the parent through next
+    CHECK(!resume);                       // must not resume the parent through next
     CHECK(CC_CTX(child, probe_ctx)->step == 1);
 }
 
@@ -402,7 +402,7 @@ static void test_abort(void)
     s_cleaned = 0;
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 1);
     CHECK(s_cleaned == 1);
     CHECK(cc_task_ret() == 0x81);
@@ -441,7 +441,7 @@ static void test_abort_external(void)
     CHECK(CC_CTX(t, probe_ctx)->step == 1); // cleanup has not run yet
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 9);
     CHECK(cc_task_ret() == 0x82);
 }
@@ -485,7 +485,7 @@ static void test_abort_await(void)
     p             = new_catch_parent();
 
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p == CC_NULL);
+    CHECK(!p);
     CHECK(s_probe.step == 2);
     CHECK(cc_task_ret() == 0x83);
 }
@@ -526,7 +526,7 @@ static void test_abort_trans(void)
     CHECK(s_probe.step == 0);
 
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p == CC_NULL);
+    CHECK(!p);
     CHECK(s_probe.step == 2);
     CHECK(cc_task_ret() == 0x87);
 }
@@ -558,14 +558,14 @@ static void test_exit(void)
     cc_task_t *t = new_exit(1);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 1);
     CHECK(cc_task_ret() == 0x84);
 
     t = new_exit(0);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 1);
     CHECK(cc_task_ret() == 0x84); // no new end value: call / resume preserve the slot
 }
@@ -611,7 +611,7 @@ static void test_resume(void)
 
     // the child ends, control comes back to the parent, the parent ends too
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p == CC_NULL);
+    CHECK(!p);
     CHECK(s_probe.step == 1);
     CHECK(cc_task_ret() == 0x92);
 }
@@ -647,7 +647,7 @@ static void test_until(void)
 
     g_ready = 1;
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 1);
     CHECK(cc_task_ret() == 0x61);
 }
@@ -675,8 +675,8 @@ static void test_abort_retained(void)
     cc_task_t *t    = kept;
 
     CHECK(need != 0 && need <= sizeof(mem));
-    CHECK(kept != CC_NULL);
-    if (kept == CC_NULL)
+    CHECK(kept);
+    if (!kept)
     {
         return;
     }
@@ -686,7 +686,7 @@ static void test_abort_retained(void)
 
     cc_task_abort(kept);
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(t == CC_NULL);
+    CHECK(!t);
     CHECK(s_probe.step == 9);
     CHECK(cc_task_ret() == 0x91);
     CHECK(cc_task_ended(kept) == CC_TRUE);

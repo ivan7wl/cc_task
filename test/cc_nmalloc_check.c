@@ -38,14 +38,14 @@ static void test_block_init(void)
 
     cc_task_t *retained = cc_task_init(mem, sizeof(mem), blk);
     cc_task_t *t = retained;
-    CHECK(retained != CC_NULL);
-    if (retained == CC_NULL)
+    CHECK(retained);
+    if (!retained)
     {
         return;
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_task_resume(&t) == cc_tr_end && t == CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
     CHECK(cc_task_ret() == 0x11 && value == 0x10);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -78,13 +78,13 @@ static void test_conv_init(void)
     cc_task_t *retained = cc_tconv_init(mem, sizeof(mem), conv_body, &initial, sizeof(initial));
     cc_task_t *t = retained;
 
-    CHECK(retained != CC_NULL);
-    if (retained == CC_NULL)
+    CHECK(retained);
+    if (!retained)
     {
         return;
     }
 
-    CHECK(cc_task_resume(&t) == cc_tr_end && t == CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
     CHECK(cc_task_ret() == 0x21);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -113,14 +113,14 @@ static void test_stack_conv_init(void)
     cc_task_t *retained = cc_tstack_conv_init(mem, sizeof(mem), stack_body, &initial, sizeof(initial));
     cc_task_t *t = retained;
 
-    CHECK(retained != CC_NULL);
-    if (retained == CC_NULL)
+    CHECK(retained);
+    if (!retained)
     {
         return;
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_task_resume(&t) == cc_tr_end && t == CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
     CHECK(cc_task_ret() == 0x31);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -147,14 +147,14 @@ static void test_stack_block_init(void)
     CHECK(size != 0 && size <= sizeof(mem));
     cc_task_t *retained = (size == 0) ? CC_NULL : cc_tstack_init(mem, size, blk);
     cc_task_t *t = retained;
-    CHECK(retained != CC_NULL);
-    if (retained == CC_NULL)
+    CHECK(retained);
+    if (!retained)
     {
         return;
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_task_resume(&t) == cc_tr_end && t == CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
     CHECK(cc_task_ret() == 0x41 && value == 0x40);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -186,18 +186,18 @@ static void test_runner_init(void)
     CHECK(size != 0 && size <= sizeof(storage));
     cc_task_t *runner = cc_runner_init_n(storage, size, 2, a, b);
     CHECK(runner == (cc_task_t *)storage);
-    CHECK(a != CC_NULL && b != CC_NULL && runner != CC_NULL);
-    CHECK(a->ext != CC_NULL && b->ext != CC_NULL);
+    CHECK(a && b && runner);
+    CHECK(a->ext && b->ext);
 
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
     CHECK(CC_CTX(a, nm_ctx)->value == 2 && CC_CTX(b, nm_ctx)->value == 12);
     CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(b) == CC_TRUE);
-    CHECK(a->ext == CC_NULL && b->ext == CC_NULL);
-    CHECK(cc_task_ended(runner) == CC_TRUE && runner->ext == CC_NULL);
+    CHECK(!a->ext && !b->ext);
+    CHECK(cc_task_ended(runner) == CC_TRUE && !runner->ext);
 }
 
 static cc_tr_e nm_abort_body(cc_task_t *t, void *_, void *ctx)
@@ -219,7 +219,7 @@ static void test_runner_abort(void)
     nm_ctx initial = { 0 };
     cc_task_t *a = cc_tconv_init(ma, sizeof(ma), nm_abort_body, &initial, sizeof(initial));
     cc_task_t *runner = cc_runner_init_n(storage, cc_runner_size(1), 1, a);
-    CHECK(a != CC_NULL && runner != CC_NULL);
+    CHECK(a && runner);
 
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
@@ -228,11 +228,11 @@ static void test_runner_abort(void)
     CHECK(CC_CTX(a, nm_ctx)->value == 0);
 
     cur = a; // direct WAIT wake propagates the pending abort in resume_hook
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
     CHECK(cc_task_aborted(a) == CC_TRUE);
     CHECK(CC_CTX(a, nm_ctx)->value == 0x51);
     CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(runner) == CC_TRUE);
-    CHECK(a->ext == CC_NULL && runner->ext == CC_NULL);
+    CHECK(!a->ext && !runner->ext);
 }
 #endif // CC_CFG_TASK_CONV
 
