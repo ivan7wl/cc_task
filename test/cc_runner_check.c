@@ -310,6 +310,78 @@ static void test_nested_wait_yield_current(void)
     expect_trace("xydzDq");
 }
 
+static void test_nested_ready_direct_resume(void)
+{
+    reset_trace();
+    cc_task_t *inner = cc_runner_new(cc_tconv_new(yield_a, CC_NULL, 0),
+                                     cc_tconv_new(yield_b, CC_NULL, 0));
+    cc_task_t *outer = cc_runner_new(inner);
+    CHECK(inner != CC_NULL && outer != CC_NULL);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    CHECK(inner->ext != CC_NULL);
+    expect_trace("a");
+
+    cur = inner; // bypass outer body while inner is still on outer READY
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    CHECK(inner->ext != CC_NULL);
+    expect_trace("ab");
+
+    for (int i = 0; i < 4 && cur != CC_NULL; ++i)
+    {
+        cc_task_resume(&cur);
+    }
+    CHECK(cur == CC_NULL);
+    expect_trace("abAB");
+}
+
+static void test_nested_ready_direct_end(void)
+{
+    reset_trace();
+    cc_task_t *inner = cc_runner_new(cc_tconv_new(yield_a, CC_NULL, 0));
+    cc_task_t *outer = cc_runner_new(inner);
+    CHECK(inner != CC_NULL && outer != CC_NULL);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    CHECK(inner->ext != CC_NULL);
+    expect_trace("a");
+
+    // No await next: inner post_up ends itself, then bubbles end to outer.
+    cur = inner;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    expect_trace("aA");
+}
+
+static cc_tr_e nested_ready_next(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    g_inner = cc_runner_new(cc_tconv_new(yield_a, CC_NULL, 0));
+    CHECK(g_inner != CC_NULL);
+    CC_AWAIT(t, g_inner);
+    mark('n');
+    CC_END(t);
+}
+
+static void test_nested_ready_direct_end_next(void)
+{
+    reset_trace();
+    cc_task_t *outer = cc_runner_new(cc_tconv_new(nested_ready_next, CC_NULL, 0));
+    CHECK(outer != CC_NULL);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    CHECK(g_inner != CC_NULL && g_inner->ext != CC_NULL);
+    expect_trace("a");
+
+    // With await next: next's hook takes over the upward post.
+    cur = g_inner;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == CC_NULL);
+    expect_trace("aAn");
+}
+
 static cc_tr_e trans_source(cc_task_t *t, void *_, void *ctx)
 {
     CC_UNUSED(ctx);
@@ -615,7 +687,7 @@ static cc_tr_e abort_running_body(cc_task_t *t, void *_, void *ctx)
     CC_BEGIN(t);
     mark('r');
     cc_task_abort(g_abort_running);
-    CHECK(cc_task_aborted(t) == CC_FALSE); // RUNNING is marked by _post_run_task
+    CHECK(cc_task_aborted(t) == CC_FALSE); // RUNNING is marked on the next body/hook entry
     CC_YIELD(t);
     mark('!');
     CC_CATCH(t):
@@ -753,6 +825,9 @@ int main(void)
     test_nested_wait_end();
     test_nested_direct_child_wait_end();
     test_nested_wait_yield_current();
+    test_nested_ready_direct_resume();
+    test_nested_ready_direct_end();
+    test_nested_ready_direct_end_next();
     test_trans_detaches_source();
     test_add_reuses_inline_node();
     test_add_allocates_when_free_empty();
