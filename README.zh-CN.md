@@ -40,14 +40,7 @@ int main(void)
     });
 
     c = 0; // modifying c does not change the copy captured by task_b
-    cc_task_t *t = task_a;
-    cc_tr_e ret;
-    do
-    {
-        ret = cc_task_resume(&t);
-    }
-    while (ret != cc_tr_end);
-
+    while (cc_task_resume(&task_a) != cc_tr_end);
     return 0;
 }
 ```
@@ -177,6 +170,17 @@ CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t);
 `CC_AWAIT(t, child[, var])` 的第 3 个参数可选。子任务 `child` 结束后，它的返回值会写入 `var`。
 
 `cc_task_ret()` 返回当前线程（thread local）上最近结束的任务的返回值。
+
+## 任务并发
+
+`cc_runner` 把多个任务组成一个任务组，在单线程内协作式并发运行。每次 resume runner 推进一个就绪任务；所有组内任务结束后，runner 才结束。
+
+```c
+cc_task_t *runner = cc_runner_new(a, b);
+while (cc_task_resume(&runner) != cc_tr_end);
+```
+
+runner 也是一个任务，可以用 `CC_AWAIT(t, runner)` 等待整组结束。任务组尚未结束时，可以用 `cc_runner_add()` 动态添加任务。runner 可以嵌套，即可以把 runner 加入到另一个 runner 中。
 
 ## 注意事项
 
@@ -865,6 +869,82 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t);
 
 栈底 16 字节标记被覆盖时返回 `CC_TRUE`，否则返回 `CC_FALSE`。只用于发现栈已使用到底部区域，不能替代完整的栈溢出防护。
 
+## 任务并发
+
+`cc_runner` 把多个无栈或有栈任务组成一个可 await 的任务组，在单线程内协作式并发运行。接口在 `CC_CFG_RUNNER=1` 时声明，`new` 接口和 `cc_runner_add()` 还要求 `CC_CFG_USE_MALLOC=1`。
+
+runner 本身也是 `cc_task_t`，用 `cc_task_resume()` 推动。每次恢复 runner 会运行就绪队列头部的一个任务：任务 yield 后回到就绪队列尾部；runner 内的任务 wait 后，需要由外部直接恢复该任务；任务结束后从组内移除。没有就绪任务但仍有等待任务时，runner 返回 `cc_tr_wait`；所有组内任务结束后，runner 才结束。
+
+在其他任务中用 `CC_AWAIT(t, runner)` 可以等待整组结束，即 join-all。runner 可以嵌套。await 只等待任务组，不汇总各子任务的返回值。
+
+`cc_task_abort(runner)` 标记 runner 内的所有任务为 abort。标记后仍需恢复 runner 推动任务执行 abort。
+
+创建时，每个任务必须尚未结束、未加入其他 runner，添加到 runner 中的任务不能重复。除当前任务外，输入任务还不能有后继任务。当前任务可以把自己加入新 runner，但创建后必须用 `CC_TRANS(t, runner)` 交出执行权。
+
+### `cc_runner_size`
+
+```c
+cc_size cc_runner_size(int n);
+```
+
+返回创建包含 `n` 个初始任务的 runner 所需的字节数，包括任务头和内部节点。`n <= 0` 或内部上下文大于 65535 字节时返回 `0`。
+
+`cc_runner_init_n()` 和 `cc_runner_init_a()` 的 `size` 不能小于这个值。
+
+### `cc_runner_new`
+
+```c
+#define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
+```
+
+变参便捷宏，自动计算任务数量。分配并返回一个包含这些任务的新 runner，不立即运行。失败返回 `NULL`，输入任务保持不变。
+
+runner 生命周期结束时库会自动释放它的内存；组内任务仍按各自的创建方式管理内存。
+
+### `cc_runner_new_n`
+
+```c
+cc_task_t *cc_runner_new_n(int n, ...);
+```
+
+功能与 `cc_runner_new()` 相同，但显式指定任务数量，`n` 后面必须跟 `n` 个任务指针。`n <= 0`、任务不满足创建要求或 `CC_PORT_MALLOC()` 失败时返回 `NULL`。
+
+### `cc_runner_new_a`
+
+```c
+cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
+```
+
+`cc_runner_new_n()` 的数组形式，`tasks` 指向 `n` 个任务指针。其余规则相同。
+
+### `cc_runner_init_n`
+
+```c
+cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
+```
+
+在调用方提供的 `mem` 上初始化 runner，不立即运行，`n` 后面必须跟 `n` 个任务指针。成功时返回值就是 `mem`。`size` 小于 `cc_runner_size(n)`、任务不满足创建要求时返回 `NULL`，输入任务保持不变。
+
+`mem` 在 runner 整个使用期间必须保持有效，并按 `cc_task_t` 对齐。此接口本身不分配内存，runner 结束时也不释放 `mem`。
+
+### `cc_runner_init_a`
+
+```c
+cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tasks[]);
+```
+
+`cc_runner_init_n()` 的数组形式，`tasks` 指向 `n` 个任务指针。其余规则相同。
+
+### `cc_runner_add`
+
+```c
+cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
+```
+
+把 `task` 加入尚未结束的 `runner`，成功返回 `CC_TRUE`。`task` 不能是 runner 本身、当前正在运行的任务或已加入其他 runner 的任务，其余要求与创建时相同。向已 abort 的 runner 添加任务时，新任务会立即被标记为 abort。
+
+添加时优先复用已结束任务留下的内部节点，没有空闲节点时通过 `CC_PORT_MALLOC()` 分配。runner 已结束、任务不满足要求、任务数达到上限或分配失败时返回 `CC_FALSE`，不修改 `task`。外部在 runner 等待时添加任务后，需要再次恢复 runner。
+
 ## 平台适配和裁剪
 
 ### `cc_config.h`
@@ -879,6 +959,7 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t);
 | `CC_CFG_TASK_BLOCK` | 没有闭包任务 |
 | `CC_CFG_TASK_CONV` | 没有传统任务 |
 | `CC_CFG_TASK_STACKFUL` | 没有有栈任务。`cc_tstack_is_stackful()` 仍在，始终返回 `CC_FALSE`。`cc_swap.h` 为空 |
+| `CC_CFG_RUNNER` | 没有 runner 任务组及 `cc_runner_*` 接口 |
 | `CC_CFG_RUNTIME_CHK` | 跳过公共接口的参数、任务状态检查及部分内部运行时检查。调用方必须满足全部前置条件，违反时行为未定义 |
 
 `CC_CFG_TASK_BLOCK=1` 需要 clang `-fblocks`。没有 `__BLOCKS__` 时编译失败。

@@ -40,14 +40,7 @@ int main(void)
     });
 
     c = 0; // modifying c does not change the copy captured by task_b
-    cc_task_t *t = task_a;
-    cc_tr_e ret;
-    do
-    {
-        ret = cc_task_resume(&t);
-    }
-    while (ret != cc_tr_end);
-
+    while (cc_task_resume(&task_a) != cc_tr_end);
     return 0;
 }
 ```
@@ -172,6 +165,17 @@ The `t` parameter is a pointer-to-pointer used for both input and output. Tasks 
 The third argument of `CC_AWAIT(t, child[, var])` is optional. When `child` ends, its completion value is assigned to `var`.
 
 `cc_task_ret()` returns the most recently completed task's value on the current thread (thread-local).
+
+## Task Concurrency
+
+`cc_runner` groups multiple tasks into a task group that runs cooperatively on a single thread. Each resume of the runner advances one ready task; the runner ends only after all tasks in the group have ended.
+
+```c
+cc_task_t *runner = cc_runner_new(a, b);
+while (cc_task_resume(&runner) != cc_tr_end);
+```
+
+A runner is also a task, so `CC_AWAIT(t, runner)` can wait for the entire group to finish. While the group is still active, `cc_runner_add()` can dynamically add tasks. Runners can be nested: a runner can be added to another runner.
 
 ## Important Notes
 
@@ -860,6 +864,82 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t);
 
 Returns `CC_TRUE` if the 16-byte canary at the bottom of the coroutine stack has been overwritten, otherwise `CC_FALSE`. This only detects that stack usage has reached the bottom region and does not replace full stack-overflow protection.
 
+## Task Concurrency
+
+`cc_runner` combines multiple stackless or stackful tasks into an awaitable task group that runs cooperatively on a single thread. The interfaces are declared when `CC_CFG_RUNNER=1`. The `new` interfaces and `cc_runner_add()` also require `CC_CFG_USE_MALLOC=1`.
+
+A runner is itself a `cc_task_t` and is driven with `cc_task_resume()`. Each resume of a runner runs the task at the head of the ready queue. After a task yields, it returns to the tail of the ready queue. After a task in the runner waits, external code must resume that task directly. A task that ends is removed from the group. If no ready tasks remain but waiting tasks are still present, the runner returns `cc_tr_wait`. The runner ends only after every task in the group has ended.
+
+From another task, use `CC_AWAIT(t, runner)` to wait for the entire group, providing join-all semantics. Runners can be nested. Awaiting a runner only waits for the group; it does not aggregate the completion values of its child tasks.
+
+`cc_task_abort(runner)` marks all tasks in the runner for abort. Afterward, the runner must still be resumed to drive the tasks through abort processing.
+
+At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
+
+### `cc_runner_size`
+
+```c
+cc_size cc_runner_size(int n);
+```
+
+Returns the number of bytes required to create a runner with `n` initial tasks, including the task header and internal nodes. Returns `0` if `n <= 0` or the internal context exceeds 65535 bytes.
+
+The `size` passed to `cc_runner_init_n()` and `cc_runner_init_a()` must not be smaller than this value.
+
+### `cc_runner_new`
+
+```c
+#define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
+```
+
+A variadic convenience macro that counts the tasks automatically. Allocates and returns a new runner containing these tasks without running it immediately. Returns `NULL` on failure, leaving the input tasks unchanged.
+
+When the runner's lifecycle ends, the library automatically frees its memory; tasks in the group retain the memory-management semantics of their respective creation functions.
+
+### `cc_runner_new_n`
+
+```c
+cc_task_t *cc_runner_new_n(int n, ...);
+```
+
+Works like `cc_runner_new()`, but takes an explicit task count. The `n` argument must be followed by `n` task pointers. Returns `NULL` if `n <= 0`, a task does not meet the creation requirements, or `CC_PORT_MALLOC()` fails.
+
+### `cc_runner_new_a`
+
+```c
+cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
+```
+
+Array form of `cc_runner_new_n()`, where `tasks` points to `n` task pointers. All other rules are the same.
+
+### `cc_runner_init_n`
+
+```c
+cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
+```
+
+Initializes a runner in caller-provided `mem` without running it immediately. The `n` argument must be followed by `n` task pointers. On success, returns `mem`. Returns `NULL`, leaving the input tasks unchanged, if `size` is smaller than `cc_runner_size(n)` or a task does not meet the creation requirements.
+
+`mem` must remain valid for the runner's entire lifetime and be aligned to `cc_task_t`. This interface performs no allocation itself and does not free `mem` when the runner ends.
+
+### `cc_runner_init_a`
+
+```c
+cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tasks[]);
+```
+
+Array form of `cc_runner_init_n()`, where `tasks` points to `n` task pointers. All other rules are the same.
+
+### `cc_runner_add`
+
+```c
+cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
+```
+
+Adds `task` to a `runner` that has not ended, returning `CC_TRUE` on success. `task` must not be the runner itself, the currently running task, or a task already managed by another runner; all other creation requirements apply. When adding to an aborted runner, the new task is immediately marked for abort.
+
+When adding a task, the runner preferentially reuses an internal node left by an ended task; if none is free, it allocates a node with `CC_PORT_MALLOC()`. Returns `CC_FALSE`, without modifying `task`, if the runner has ended, the task does not meet the requirements, the task count reaches the limit, or allocation fails. If external code adds a task while the runner is waiting, it must resume the runner again.
+
 ## Platform Porting and Feature Trimming
 
 ### `cc_config.h`
@@ -874,6 +954,7 @@ Feature switches default to `1` and must be either `0` or `1`. Override them at 
 | `CC_CFG_TASK_BLOCK` | No closure tasks |
 | `CC_CFG_TASK_CONV` | No conventional tasks |
 | `CC_CFG_TASK_STACKFUL` | No stackful tasks. `cc_tstack_is_stackful()` remains available and always returns `CC_FALSE`; `cc_swap.h` is empty |
+| `CC_CFG_RUNNER` | No runner task groups or `cc_runner_*` interfaces |
 | `CC_CFG_RUNTIME_CHK` | Skip public-API argument/task-state validation and selected internal runtime sanity checks. The caller must satisfy all preconditions; violations have undefined behavior |
 
 `CC_CFG_TASK_BLOCK=1` requires clang `-fblocks`; compilation fails when `__BLOCKS__` is unavailable.

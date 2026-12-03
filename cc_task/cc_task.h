@@ -3,13 +3,18 @@
 #ifndef CC_TASK_H
 #define CC_TASK_H
 
-// cc_task version 0.1.0
+// cc_task version 0.2.0
 // https://github.com/ivan7wl/cc_task
+//
+// version history:
+// 0.1.0: initial version
+// 0.2.0: add cc_runner
 //
 // cc_task: symmetric coroutines
 // cc_task.h: tasks + closure (block) bodies
 // cc_task_conv.h: conventional function pointer bodies
 // cc_task_stackful.h: stackful variants
+// cc_runner.h: awaitable concurrency task group
 
 #include "cc_primitive.h"
 #include "cc_port.h"
