@@ -79,6 +79,28 @@ static void test_ready_fifo(void)
     expect_trace("abAB");
 }
 
+static void test_ready_direct_resume(void)
+{
+    static CC_ALIGN(16) cc_u8 task_mem[CC_TASK_SIZE(0)];
+    static CC_ALIGN(16) cc_u8 runner_mem[256];
+
+    reset_trace();
+    cc_task_t *a = cc_tconv_init(task_mem, sizeof(task_mem), yield_a, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_init_n(runner_mem, cc_runner_size(1), 1, a);
+    CHECK(a && runner);
+
+    cc_task_t *cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(a->ext); // requeued as READY
+    expect_trace("a");
+
+    cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
+    expect_trace("aA");
+    CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(runner) == CC_TRUE);
+    CHECK(!a->ext && !runner->ext);
+}
+
 static cc_tr_e wait_a(cc_task_t *t, void *_, void *ctx)
 {
     CC_UNUSED(ctx);
@@ -559,8 +581,9 @@ static void test_init_and_invalid_creation(void)
     cc_task_t *managed = cc_runner_new(c);
     CHECK(managed);
 #if CC_CFG_RUNTIME_CHK
+    void (*managed_fn)(void) = c->fn;
     CHECK(!cc_runner_new(c, d)); // already managed by another runner
-    CHECK(c->fn == cfn && c->ext && !c->next);
+    CHECK(c->fn == managed_fn && c->ext && !c->next);
 #endif
     cur = managed;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == managed);
@@ -762,7 +785,7 @@ static void test_stackful_member(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     CHECK(cc_tstack_is_stackful(task) == CC_TRUE && task->ext);
     CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
-    CHECK(task->ext);
+    CHECK(cc_tstack_is_stackful(task) == CC_TRUE && task->ext);
 
     cur = task;
     CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
@@ -831,6 +854,7 @@ int main(void)
 {
 #if CC_CFG_USE_MALLOC && CC_CFG_TASK_CONV
     test_ready_fifo();
+    test_ready_direct_resume();
     test_wait_wake();
     test_await_migration();
     test_nested_runner();

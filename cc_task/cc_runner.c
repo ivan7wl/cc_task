@@ -72,6 +72,7 @@ cc_size cc_runner_size(int n)
 //--------------------------------------------------------------------------------------------------------
 
 static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx);
+static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx);
 
 static runner_ctx_t *_runner_ctx(cc_task_t *runner)
 {
@@ -80,8 +81,11 @@ static runner_ctx_t *_runner_ctx(cc_task_t *runner)
 
 static void _ready_push(cc_task_t *runner, run_node_t *node)
 {
-    node->task->ext = node;
-    node->state     = run_state_ready;
+    cc_task_t *task   = node->task;
+    node->original_fn = (cc_tconv_func)task->fn;
+    task->fn          = (void (*)(void))_resume_hook;
+    task->ext         = node;
+    node->state       = run_state_ready;
     cc_list_add_tail(&_runner_ctx(runner)->ready, node, link);
 }
 
@@ -379,8 +383,6 @@ static CC_NORETURN void _runner_bug(const char *what)
 
 //--------------------------------------------------------------------------------------------------------
 
-static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx);
-
 static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
     runner_ctx_t *ctx     = _runner_ctx(runner);
@@ -472,11 +474,7 @@ static run_node_t *_detach_from_outer(cc_task_t *runner)
         _runner_bug("cc_runner: invalid outer node");
     }
 
-    if (outer->state == run_state_ready)
-    {
-        cc_list_del(outer, link);
-    }
-    else if (outer->state == run_state_wait)
+    if (outer->state == run_state_ready || outer->state == run_state_wait)
     {
         if (CC_UNLIKELY(CHK && (runner->fn != (void (*)(void))_resume_hook || !outer->original_fn)))
         {
@@ -542,7 +540,8 @@ static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
 {
     CC_UNUSED(_, ctx_mem);
     run_node_t *node = (run_node_t *)task->ext;
-    if (CC_UNLIKELY(CHK && (node->task != task || node->state != run_state_wait)))
+    if (CC_UNLIKELY(CHK && (node->task != task ||
+                            (node->state != run_state_ready && node->state != run_state_wait))))
     {
         _runner_bug("cc_runner: invalid resume hook");
     }
@@ -550,7 +549,7 @@ static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
     cc_task_t *runner = node->runner;
     cc_tconv_func fn  = node->original_fn;
 
-    _propagate_abort(runner); // a WAIT member can be resumed without entering runner body
+    _propagate_abort(runner); // a member can be resumed without entering runner body
     cc_list_del(node, link);
     task->fn  = (void (*)(void))fn;
     task->ext = CC_NULL;
@@ -578,11 +577,13 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 
     run_node_t *node = _list_pop(&ctx->ready);
     cc_task_t *task  = node->task;
-    if (CC_UNLIKELY(CHK && task->ext != node))
+    if (CC_UNLIKELY(CHK && (task->ext != node || task->fn != (void (*)(void))_resume_hook ||
+                            !node->original_fn)))
     {
         _runner_bug("cc_runner: invalid ready node");
     }
 
+    task->fn    = (void (*)(void))node->original_fn;
     task->ext   = CC_NULL;
     node->state = run_state_running;
     cc_tr_e ret = cc_task_call(task, task, task->ctx);

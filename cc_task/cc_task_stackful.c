@@ -210,7 +210,7 @@ static void _cc_tstack_task_init(cc_task_t *t, CC_NULLABLE const void *ctx, cc_s
 
     t->next     = CC_NULL;
     t->ctx_size = (cc_u16)(ctx_size + pad);
-    t->flags    = flags;
+    t->flags    = flags | cc_tf_stackful;
     t->fn       = (void (*)(void))_cc_tstack_wrapper;
     t->ext      = CC_NULL;
     CC_LC_INIT(t->lc);
@@ -239,7 +239,7 @@ static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE con
 
     _cc_tstack_reset(ts, func); // the stack top stays at ts->stack + ts->size
 
-    t->flags &= cc_tf_retain; // preserve ownership, clear the old abort
+    t->flags &= cc_tf_retain | cc_tf_stackful; // preserve ownership and type, clear the old abort
     CC_LC_INIT(t->lc);
     _cc_tstack_ctx_fill(t, ctx, ctx_size);
 
@@ -250,7 +250,7 @@ static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE con
 
 cc_bool cc_tstack_is_stackful(const cc_task_t *t)
 {
-    return (t->fn == (void (*)(void))_cc_tstack_wrapper) ? CC_TRUE : CC_FALSE;
+    return (t->flags & cc_tf_stackful) ? CC_TRUE : CC_FALSE;
 }
 
 //--------------------------------------------------------------------------------------------------------
