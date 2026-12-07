@@ -86,7 +86,8 @@ typedef enum _cc_tr_e
     cc_tr_yield = 1,    // task yielded, resumable
     cc_tr_wait  = 2,    // task wants to be resumed later
     cc_tr_trans = 3,    // used for stackful task trans
-    cc_tr_error = 4,    // operation rejected, the task is unchanged
+    cc_tr_any   = 4,    // runner: a child completion is pending
+    cc_tr_error = 5,    // operation rejected, the task is unchanged
 } cc_tr_e;
 
 // task flags, 4 bytes so that they fill the block flags + reserved slot

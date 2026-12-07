@@ -119,7 +119,7 @@ ifeq ($(CC_CFG_USE_MALLOC),1)
 	@$(OUT)/cc_task_conv_noblk || { echo "[check] cc_task_conv (no -fblocks) FAILED"; exit 1; }
 	@echo "[check] cc_task_conv: no -fblocks, function body ok"
 	@$(OUT)/cc_runner_check || { echo "[check] cc_runner FAILED"; exit 1; }
-	@echo "[check] cc_runner: ready/wait/current/add/nested ok"
+	@echo "[check] cc_runner: ready/wait/current/add/nested/join-any ok"
 endif
 endif
 	@$(OUT)/cc_types_check; rc=$$?; \

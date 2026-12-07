@@ -40,17 +40,48 @@ struct _run_node_t
 
 typedef struct _runner_ctx_t
 {
-    run_list_t ready;
-    run_list_t wait;
-    run_list_t free;
-    cc_u16     alive;
-    cc_u16     capacity;
-    run_node_t nodes[];
+    run_list_t      ready;
+    run_list_t      wait;
+    run_list_t      free;
+    cc_runner_any_t any;
+    cc_u16          alive;
+    cc_u16          capacity;
+    cc_bool         join_any;
+    run_node_t      nodes[];
 } runner_ctx_t;
 
 CC_STATIC_ASSERT(CC_OFFSETOF(runner_ctx_t, nodes) <= 0xFFFFu, "cc_runner: ctx_size");
 
 //--------------------------------------------------------------------------------------------------------
+
+static runner_ctx_t *_runner_ctx(cc_task_t *runner)
+{
+    return CC_CTX(runner, runner_ctx_t);
+}
+
+static CC_NORETURN void _runner_bug(const char *what)
+{
+    CC_PORT_PANIC(what);
+    __builtin_unreachable();
+}
+
+void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable)
+{
+    if (CC_UNLIKELY(CHK && (!runner || cc_task_ended(runner))))
+    {
+        _runner_bug("cc_runner: set_join_any on ended runner");
+    }
+    _runner_ctx(runner)->join_any = enable;
+}
+
+void cc_runner_get_any(cc_task_t *runner, CC_OUT cc_runner_any_t *out)
+{
+    if (CC_UNLIKELY(CHK && (!runner || !out || cc_task_ended(runner))))
+    {
+        _runner_bug("cc_runner: invalid get_any arguments");
+    }
+    *out = _runner_ctx(runner)->any;
+}
 
 cc_size cc_runner_size(int n)
 {
@@ -73,11 +104,6 @@ cc_size cc_runner_size(int n)
 
 static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx);
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx);
-
-static runner_ctx_t *_runner_ctx(cc_task_t *runner)
-{
-    return CC_CTX(runner, runner_ctx_t);
-}
 
 static void _ready_push(cc_task_t *runner, run_node_t *node)
 {
@@ -172,8 +198,15 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     cc_list_init(&ctx->ready, link);
     cc_list_init(&ctx->wait, link);
     cc_list_init(&ctx->free, link);
+
+    ctx->any.task = CC_NULL;
+    ctx->any.ret  = 0;
+    ctx->any.seq  = (cc_u16)-1;
+    ctx->any.last = CC_FALSE;
+
     ctx->alive    = (cc_u16)n;
     ctx->capacity = (cc_u16)n;
+    ctx->join_any = CC_FALSE;
 
     for (int i = 0; i < n; ++i)
     {
@@ -299,7 +332,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
     }
 
     runner_ctx_t *ctx = _runner_ctx(runner);
-    if (CC_UNLIKELY(CHK && (ctx->alive == 0 || ctx->alive == (cc_u16)-1))) // runner ending or full
+    if (CC_UNLIKELY(CHK && ctx->alive == (cc_u16)-1)) // runner full
     {
         return CC_FALSE;
     }
@@ -325,6 +358,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 
     _attach_node(runner, node, task, flags);
     ctx->alive++;
+    ctx->any.last = CC_FALSE;
     return CC_TRUE;
 }
 
@@ -375,12 +409,6 @@ static void _retire_node(run_node_t *node)
     }
 }
 
-static CC_NORETURN void _runner_bug(const char *what)
-{
-    CC_PORT_PANIC(what);
-    __builtin_unreachable();
-}
-
 //--------------------------------------------------------------------------------------------------------
 
 static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
@@ -420,11 +448,36 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         ctx->alive--;
         _retire_node(node);
 
+        if (ctx->join_any)
+        {
+            ctx->any.seq++;
+            ctx->any.task = current;
+            ctx->any.ret  = cc_task_ret();
+            ctx->any.last = CC_UNLIKELY(ctx->alive == 0) ? CC_TRUE : CC_FALSE;
+            return cc_tr_any;
+        }
+
         if (ctx->alive == 0)
         {
             return cc_tr_end;
         }
         return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
+
+    case cc_tr_any:
+        if (CC_UNLIKELY(CHK && (!current || current == runner || current->ext ||
+                                current->fn != (void (*)(void))_runner_body)))
+        {
+            _runner_bug("cc_runner: invalid any continuation");
+        }
+
+        // bubble the member's completion up; last stays clear, the member is still alive
+        ctx->any.seq++;
+        ctx->any.task = _runner_ctx(current)->any.task;
+        ctx->any.ret  = _runner_ctx(current)->any.ret;
+        ctx->any.last = CC_UNLIKELY(ctx->alive == 0) ? CC_TRUE : CC_FALSE;
+
+        _ready_push(runner, node); // an inner runner has not ended
+        return cc_tr_any;
 
     case cc_tr_error:
         if (CC_UNLIKELY(CHK && (!current || current->ext)))
@@ -451,11 +504,23 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     }
 }
 
+static cc_tr_e _wake_owner(cc_task_t *runner)
+{
+    cc_task_t *owner = runner->next;
+    if (!owner)
+    {
+        return cc_tr_any;
+    }
+
+    runner->next = CC_NULL;
+    return cc_task_call(owner, owner, owner->ctx);
+}
+
 // normal outer-to-inner calls already have an outer C frame to receive the result
 static cc_tr_e _post_down(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
     ret = _update_runner(runner, node, ret);
-    return ret == cc_tr_end ? cc_task_end(runner) : ret;
+    return ret == cc_tr_end ? cc_task_end(runner) : ret == cc_tr_any ? _wake_owner(runner) : ret;
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -502,28 +567,50 @@ static cc_tr_e _bubble_result(run_node_t *outer, cc_tr_e ret)
     return outer ? _post_up(outer->runner, outer, ret) : ret;
 }
 
+// handoff runner->next to outer and hook it to post up, outer stays parked until then
+static cc_task_t *_handoff_next(run_node_t *outer, cc_task_t *runner, const char *what)
+{
+    cc_task_t *next = runner->next;
+    if (CC_UNLIKELY(CHK && (next->ext || !next->fn)))
+    {
+        _runner_bug(what);
+    }
+
+    outer->task        = next;
+    outer->original_fn = (cc_tconv_func)next->fn;
+    next->fn           = (void (*)(void))_resume_hook;
+    next->ext          = outer;
+    _wait_push(outer->runner, outer);
+    return next;
+}
+
 static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
     run_node_t *outer = _detach_from_outer(runner);
     ret = _update_runner(runner, node, ret);
 
+    if (ret == cc_tr_any)
+    {
+        if (outer && runner->next)
+        {
+            // keep runner alive, handoff and hook next to post up
+            cc_task_t *next = _handoff_next(outer, runner, "cc_runner: invalid any continuation");
+            runner->next    = CC_NULL;
+            return cc_task_call(next, next, next->ctx); // no bubble up
+        }
+
+        if (runner->next)
+        {
+            return _wake_owner(runner);
+        }
+    }
+
     if (ret == cc_tr_end)
     {
-        cc_task_t *next = runner->next;
-        if (outer && next)
+        if (outer && runner->next)
         {
-            if (CC_UNLIKELY(CHK && (next->ext || !next->fn)))
-            {
-                _runner_bug("cc_runner: invalid end continuation");
-            }
-
             // runner end and wake next, handoff and hook next to post up
-            outer->task        = next;
-            outer->original_fn = (cc_tconv_func)next->fn;
-            next->fn  = (void (*)(void))_resume_hook;
-            next->ext = outer;
-
-            _wait_push(outer->runner, outer);
+            _handoff_next(outer, runner, "cc_runner: invalid end continuation");
             return cc_task_end(runner); // no bubble up
         }
 
@@ -563,9 +650,14 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 {
     CC_UNUSED(_);
     runner_ctx_t *ctx = (runner_ctx_t *)ctx_mem;
-    if (CC_UNLIKELY(CHK && ctx->alive == 0))
+    if (CC_UNLIKELY(CHK && cc_task_ended(runner)))
     {
         _runner_bug("cc_runner: ended body resumed");
+    }
+
+    if (CC_UNLIKELY(ctx->alive == 0)) // final resume after join-any's last complete
+    {
+        return cc_task_end(runner);
     }
 
     _propagate_abort(runner);

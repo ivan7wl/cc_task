@@ -76,7 +76,7 @@ Measured on Linux x86-64 with Clang 16 at `-O2`, using `bench` mode.
 
 ### C and C++ round-trip time comparison
 
-Same machine as above (Linux x86-64, Clang 16, `-O2` for both versions), `bench` mode, median of 15 runs. All runs keep `CC_CFG_RUNTIME_CHK` on (argument validation and other runtime sanity checks); turning it off is expected to improve performance further.
+Same machine as above (Linux x86-64, Clang 16, `-O2` for both versions), `bench` mode, median of 15 runs. All runs of C keep `CC_CFG_RUNTIME_CHK` on (argument validation and other runtime sanity checks); turning it off is expected to improve performance further.
 
 | Scenario | C: throughput | C: p50 RTT | C: p99 RTT | C++: throughput | C++: p50 RTT | C++: p99 RTT |
 |---|---:|---:|---:|---:|---:|---:|
@@ -156,7 +156,12 @@ CC_END(t);
 
 ## Creating Tasks
 
-All `*_new()` functions also have `*_init()` variants that use caller-provided memory. Tasks created by `*_new()` are released automatically when they end; tasks created by `*_init()` are retained and are not released by the library, allowing custom allocation and deallocation.
+Tasks are created through the `new` (`cc_task_new()` etc.) and `init` (`cc_task_init()` etc.) interfaces.
+
+* `new` allocates task memory with `CC_PORT_MALLOC()` and releases it when the task ends
+* `init` takes caller-provided memory and does not release it when the task ends
+
+`CC_PORT_MALLOC` / `CC_PORT_FREE` can be replaced to customize allocation and deallocation.
 
 If dynamic allocation is unavailable, disable `CC_CFG_USE_MALLOC` and use only the `init` interfaces.
 
@@ -189,6 +194,28 @@ while (cc_task_resume(&runner) != cc_tr_end);
 
 A runner is also a task, so `CC_AWAIT(t, runner)` can wait for the entire group to finish. While the group is still active, `cc_runner_add()` can dynamically add tasks. Runners can be nested: a runner can be added to another runner.
 
+By default a runner has join-all semantics. Call `cc_runner_set_join_any()` to switch it to join-any: the runner then returns `cc_tr_any` as soon as one child task ends, and the caller reads that child's task pointer, end value, completion sequence and whether it was the last one with `cc_runner_get_any()`. The remaining tasks keep running.
+
+```c
+cc_runner_set_join_any(runner, CC_TRUE);
+
+for (;;)
+{
+    cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_end)
+    {
+        break;
+    }
+    if (ret == cc_tr_any)
+    {
+        cc_runner_any_t any;
+        cc_runner_get_any(runner, &any); // any.task, any.ret, any.seq, any.last
+    }
+}
+```
+
+`cc_tr_any` reports that a result is available; it does not mean the runner has ended. **Even when `any.last` is true (no live child remains), the runner itself has not ended**: `CC_AWAIT(t, runner)` only delivers that completion as a normal return, so after reading the result with `cc_runner_get_any()` the owner must **await again** (or call `cc_task_resume()` once more when driving the runner manually) to end the runner.
+
 ## Important Notes
 
 * Plain stack variables cannot be preserved across suspension points. Enable `-Wuninitialized` and `-Wconditional-uninitialized` when compiling.
@@ -214,7 +241,8 @@ typedef enum _cc_tr_e
     cc_tr_yield = 1,    // task yielded, resumable
     cc_tr_wait  = 2,    // task wants to be resumed later
     cc_tr_trans = 3,    // used for stackful task trans
-    cc_tr_error = 4,    // operation rejected, the task is unchanged
+    cc_tr_any   = 4,    // runner: a child completion is pending
+    cc_tr_error = 5,    // operation rejected, the task is unchanged
 } cc_tr_e;
 ```
 
@@ -224,6 +252,7 @@ typedef enum _cc_tr_e
 | `cc_tr_yield` | Voluntarily yielded; can be resumed. |
 | `cc_tr_wait` | Suspended; the caller decides when to resume. |
 | `cc_tr_trans` | Used internally during stackful transfers and normally invisible to external callers. |
+| `cc_tr_any` | A child completion is pending; read it with `cc_runner_get_any()`. A nested join-any runner bubbles its reports into the outer runner too. |
 | `cc_tr_error` | Operation rejected and task left unchanged, such as invalid `exec` arguments. |
 
 ### `cc_task_t`
@@ -884,9 +913,78 @@ A runner is itself a `cc_task_t` and is driven with `cc_task_resume()`. Each res
 
 From another task, use `CC_AWAIT(t, runner)` to wait for the entire group, providing join-all semantics. Runners can be nested. Awaiting a runner only waits for the group; it does not aggregate the completion values of its child tasks.
 
+A runner has join-all semantics by default. Switch it to join-any with `cc_runner_set_join_any()`, and the runner reports each child completion individually instead of waiting for the whole group:
+
+```c
+cc_runner_set_join_any(runner, CC_TRUE);
+
+for (;;)
+{
+    cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_end)
+    {
+        break;
+    }
+    if (ret == cc_tr_any)
+    {
+        cc_runner_any_t any;
+        cc_runner_get_any(runner, &any);
+    }
+}
+```
+
+Driving the runner from another task looks like this:
+
+```c
+cc_runner_set_join_any(runner, CC_TRUE);
+for (;;)
+{
+    CC_AWAIT(t, runner);      // returns when one child ends; the runner has not ended
+    cc_runner_any_t any;
+    cc_runner_get_any(runner, &any);
+    if (any.last)
+    {
+        CC_AWAIT(t, runner);  // last only means no live child; this await is still required to reach cc_tr_end
+        break;
+    }
+}
+```
+
 `cc_task_abort(runner)` marks all tasks in the runner for abort. Afterward, the runner must still be resumed to drive the tasks through abort processing.
 
 At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
+
+In join-any mode, a child completion does not end the runner. The caller reads the completed task's information with `cc_runner_get_any()`; the completion sequence `seq` starts at `0` and increments per result. The task pointer in the result may already have been auto-freed; it serves only as an identity, and the caller decides whether it can be dereferenced. A nested join-any runner bubbles its reports up to the outer runner.
+
+### `cc_runner_any_t`
+
+```c
+typedef struct _cc_runner_any_t
+{
+    cc_task_t *task; // completed task; caller guarantees dereference safety
+    cc_uintptr ret;  // completed task end value
+    cc_u16     seq;  // zero-based join-any sequence
+    cc_bool    last; // CC_TRUE while no live tasks remain after this completion
+} cc_runner_any_t;
+```
+
+`last` becomes `CC_FALSE` again when a task is added with `cc_runner_add()`, so the group can be extended after the last result was reported. `last == CC_TRUE` only means that no live child remains; the runner has not ended yet, so one more resume (or `CC_AWAIT`) is needed to end the runner.
+
+### `cc_runner_set_join_any`
+
+```c
+void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);
+```
+
+Sets the join-any mode of a runner that has not ended. `enable == CC_FALSE` restores join-all semantics.
+
+### `cc_runner_get_any`
+
+```c
+void cc_runner_get_any(cc_task_t *runner, CC_OUT cc_runner_any_t *out);
+```
+
+Reads the latest join-any result into `out`. Call it after a `cc_tr_any` return or after `CC_AWAIT(t, runner)` comes back in join-any mode. If runners are nested, an inner task's result bubbles up to the outermost runner.
 
 ### `cc_runner_size`
 

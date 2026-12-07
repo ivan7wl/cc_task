@@ -194,6 +194,28 @@ while (cc_task_resume(&runner) != cc_tr_end);
 
 runner 也是一个任务，可以用 `CC_AWAIT(t, runner)` 等待整组结束。任务组尚未结束时，可以用 `cc_runner_add()` 动态添加任务。runner 可以嵌套，即可以把 runner 加入到另一个 runner 中。
 
+runner 默认是 join-all 语义。调用 `cc_runner_set_join_any()` 切换成 join-any：只要有子任务结束，runner 就返回 `cc_tr_any`，调用方用 `cc_runner_get_any()` 取出该子任务的任务指针、结束值、完成序号以及是否已是最后一个。其余任务继续运行。
+
+```c
+cc_runner_set_join_any(runner, CC_TRUE);
+
+for (;;)
+{
+    cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_end)
+    {
+        break;
+    }
+    if (ret == cc_tr_any)
+    {
+        cc_runner_any_t any;
+        cc_runner_get_any(runner, &any); // any.task, any.ret, any.seq, any.last
+    }
+}
+```
+
+`cc_tr_any` 只表示有结果可取，不表示 runner 已经结束。**即使 `any.last` 为真（组内已无存活任务），runner 本身仍未结束**：`CC_AWAIT(t, runner)` 只是把这次完成当作一次正常返回交给 owner，owner 用 `cc_runner_get_any()` 取完结果后必须**再 await 一次**（手动驱动时再 `cc_task_resume()` 一次）让 runner 结束。
+
 ## 注意事项
 
 * 普通栈变量无法跨越恢复点保留。建议编译时打开 `-Wuninitialized` 和 `-Wconditional-uninitialized`。
@@ -219,7 +241,8 @@ typedef enum _cc_tr_e
     cc_tr_yield = 1,    // task yielded, resumable
     cc_tr_wait  = 2,    // task wants to be resumed later
     cc_tr_trans = 3,    // used for stackful task trans
-    cc_tr_error = 4,    // operation rejected, the task is unchanged
+    cc_tr_any   = 4,    // runner: a child completion is pending
+    cc_tr_error = 5,    // operation rejected, the task is unchanged
 } cc_tr_e;
 ```
 
@@ -229,6 +252,7 @@ typedef enum _cc_tr_e
 | `cc_tr_yield` | 主动让出，可继续恢复 |
 | `cc_tr_wait` | 挂起等待，由调用方决定何时恢复 |
 | `cc_tr_trans` | 有栈任务转移时在内部使用，外部调用方通常看不到 |
+| `cc_tr_any` | 有一笔子任务完成结果待取，用 `cc_runner_get_any()` 读取；嵌套时子 runner 的上报会冒泡到外层 |
 | `cc_tr_error` | 操作被拒绝，任务保持原样。例如 `exec` 的参数不满足要求 |
 
 ### `cc_task_t`
@@ -889,9 +913,78 @@ runner 本身也是 `cc_task_t`，用 `cc_task_resume()` 推动。每次恢复 r
 
 在其他任务中用 `CC_AWAIT(t, runner)` 可以等待整组结束，即 join-all。runner 可以嵌套。await 只等待任务组，不汇总各子任务的返回值。
 
+runner 默认是 join-all 语义。用 `cc_runner_set_join_any()` 切换成 join-any 后，runner 会逐个上报子任务完成，而不是等整组结束：
+
+```c
+cc_runner_set_join_any(runner, CC_TRUE);
+
+for (;;)
+{
+    cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_end)
+    {
+        break;
+    }
+    if (ret == cc_tr_any)
+    {
+        cc_runner_any_t any;
+        cc_runner_get_any(runner, &any);
+    }
+}
+```
+
+在另一个任务里驱动 runner 的写法：
+
+```c
+cc_runner_set_join_any(runner, CC_TRUE);
+for (;;)
+{
+    CC_AWAIT(t, runner);      // 有子任务结束时返回，runner 还未结束
+    cc_runner_any_t any;
+    cc_runner_get_any(runner, &any);
+    if (any.last)
+    {
+        CC_AWAIT(t, runner);  // last 只表示组内已无存活任务；必须再 await 一次，runner 在这里才走到 cc_tr_end
+        break;
+    }
+}
+```
+
 `cc_task_abort(runner)` 标记 runner 内的所有任务为 abort。标记后仍需恢复 runner 推动任务执行 abort。
 
 创建时，每个任务必须尚未结束、未加入其他 runner，添加到 runner 中的任务不能重复。除当前任务外，输入任务还不能有后继任务。当前任务可以把自己加入新 runner，但创建后必须用 `CC_TRANS(t, runner)` 交出执行权。
+
+在 join-any 模式下，子任务完成不会结束 runner。调用方用 `cc_runner_get_any()` 读取完成任务的信息；完成序号 `seq` 从 `0` 开始逐次递增。结果中的任务指针可能已经自动释放，只作为身份标识，能否解引用由调用方保证。嵌套时子 runner 的上报会冒泡到外层。
+
+### `cc_runner_any_t`
+
+```c
+typedef struct _cc_runner_any_t
+{
+    cc_task_t *task; // completed task; caller guarantees dereference safety
+    cc_uintptr ret;  // completed task end value
+    cc_u16     seq;  // zero-based join-any sequence
+    cc_bool    last; // CC_TRUE while no live tasks remain after this completion
+} cc_runner_any_t;
+```
+
+上报最后一个结果后，再用 `cc_runner_add()` 添加任务会把 `last` 重新置为 `CC_FALSE`，任务组可以继续扩展。`last == CC_TRUE` 只表示组内已无存活任务，runner 仍未结束，必须再恢复（或 `CC_AWAIT`）一次让 runner 结束。
+
+### `cc_runner_set_join_any`
+
+```c
+void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);
+```
+
+设置尚未结束的 runner 的 join-any 模式。`enable == CC_FALSE` 恢复 join-all 语义。
+
+### `cc_runner_get_any`
+
+```c
+void cc_runner_get_any(cc_task_t *runner, CC_OUT cc_runner_any_t *out);
+```
+
+读取最新的 join-any 结果到 `out`。在 `cc_tr_any` 返回后，或 join-any 模式下 `CC_AWAIT(t, runner)` 返回后调用。如果 runner 有嵌套，内层任务的结果会冒泡到最外层 runner。
 
 ### `cc_runner_size`
 

@@ -5,7 +5,13 @@
 
 // A runner runs several tasks concurrently as one awaitable task group.
 // Resume it with cc_task_resume() to advance one task in the group at a time,
-// or use CC_AWAIT(t, runner) to wait until all tasks end.
+// or use CC_AWAIT(t, runner) to wait until any/all tasks end. Default join-all.
+//
+// Join-any mode:
+// set cc_runner_set_join_any() true, then CC_AWAIT or cc_task_resume() as normal.
+// On cc_tr_any or CC_AWAIT resumed, call cc_runner_get_any() for the completed task.
+// After last task completed, do one final CC_AWAIT or cc_task_resume() until cc_tr_end.
+// A nested join-any runner bubbles each report into the outer runner's slot.
 
 #include "cc_pp.h"
 #include "cc_types.h"
@@ -15,6 +21,20 @@ extern "C" {
 #endif
 
 #if CC_CFG_RUNNER
+
+typedef struct _cc_runner_any_t
+{
+    cc_task_t *task; // completed task; caller guarantees dereference safety
+    cc_uintptr ret;  // completed task end value
+    cc_u16     seq;  // zero-based join-any sequence
+    cc_bool    last; // CC_TRUE while no live tasks remain after this completion
+} cc_runner_any_t;
+
+/** Set the join-any mode of a runner that has not ended. */
+void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);
+
+/** Read the latest join-any result after a completion notification. */
+void cc_runner_get_any(cc_task_t *runner, CC_OUT cc_runner_any_t *out);
 
 /** Return bytes required for n initial tasks, or 0 on failure. */
 cc_size cc_runner_size(int n);
