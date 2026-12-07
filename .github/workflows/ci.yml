@@ -54,7 +54,7 @@ jobs:
         with:
           msystem: clang64
           update: true
-          install: clang lld make
+          install: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld make
           path-type: minimal
 
       - name: Verify host architecture on Unix
