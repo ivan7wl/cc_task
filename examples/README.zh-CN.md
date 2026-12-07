@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-这个 demo 实现 TCP echo server/client：server 原样发送收到的数据，client 并发建立连接，反复发送指定长度的消息并校验回显，最后输出字节数、耗时和吞吐。
+这个 demo 实现 TCP echo server/client：server 原样发送收到的数据，client 并发建立连接，反复发送指定长度的消息并校验回显，最后输出字节数、耗时、吞吐和往返时延。
 
 `echo.js` 是 JavaScript 参考实现，`echo.c` 使用 `cc_task + epoll（Linux）/ kqueue（macOS）` 实现相同的 server/client。`echo.cpp` 是无第三方依赖的标准 C++20 coroutine 版本，直接使用相同的 `epoll` / `kqueue` 后端。三者都是单线程多并发模型，每个连接由独立的异步任务推进，等待 IO 时让出执行权，因此可以同时进行大量连接。
 
@@ -14,6 +14,28 @@
 - 每个 C 连接只做一次对齐分配：前 64B 是 `io_mem`，后面是数据 buffer。connect/read/write 通过 `cc_task_init()` 复用 `io_mem`，父连接结束时统一释放。
 - C 使用非阻塞 socket 和 level-triggered `epoll` / `kqueue`，重点展示并发异步代码的结构，而不是极限性能。
 - C++ 版的 `Task<T>` 是 lazy child task，`co_await` 会启动它并在完成时恢复父任务；listener 和每个连接则是 eager `DetachedTask`。`Socket` 通过 RAII 清理 fd 与事件注册。
+- client 的每条消息以 8 字节发送时间开头（C 用 `CLOCK_MONOTONIC`，C++ 用 `std::chrono::steady_clock`）。server 不解析 payload，时间戳原样返回，client 用自己的时钟算出每条消息的往返时延；`messageSize` 包含这 8 字节头，因此必须大于 8。
+- client 用一张 1184 项的对数直方图（每倍频程 32 个桶，误差不超过 1/32）统计 min/avg/p50/p99/max，两个原生实现可以用同一套命令直接对比。`verify` 模式还要求回显的时间戳逐字节相同，首字节被篡改也会被发现。
+
+## 往返时延（RTT）
+
+两个原生版本的 client 都会在结束时打印整轮运行的逐消息时延统计：
+
+```sh
+./examples/echo client 127.0.0.1 9000 100 1024 500 bench
+connections=100 failed=0 echoed=51200000 bytes time=0.275s rate=177.3 MiB/s
+rtt: samples=50000 min=11.2us avg=531.3us p50=524.3us p99=1048.6us max=1309.5us
+
+./examples/echo_cpp client 127.0.0.1 9000 100 1024 500 bench
+connections=100 failed=0 echoed=51200000 bytes time=0.278s rate=175.9 MiB/s
+rtt: samples=50000 min=11.3us avg=538.5us p50=540.7us p99=1081.3us max=1406.2us
+```
+
+`min`、`avg`、`max` 是精确值，`p50` / `p99` 取的是对数直方图桶的上界，最多比真实值高 1/32。它们都统计整轮运行，包含 client 自身的写读处理时间。
+
+数据来自 Linux x86-64（Ubuntu 22.04，Clang 16，两个版本都用 `-O2`），server 与 client 分别绑定到不同 CPU 核心。连接数达到 100 以上时，每个单线程进程都要服务所有连接，往返时间主要花在排队等其他连接上，所以 `min` 远低于 `avg`；想看空载时延就把连接数调小。顶层 README 里有多个典型场景的 `bench` 对比表格。
+
+`echo.js` 不受影响：server 只是原样回显字节，任意 client/server 组合仍可互通；JS client 不发时间戳，也不打印 `rtt:` 行。
 
 ## 代码对应
 
@@ -68,7 +90,7 @@ node examples/echo.js server 9000
 node examples/echo.js client 127.0.0.1 9000 1000 1024 100
 ```
 
-client 参数依次为连接数、消息长度和每连接轮次，可选的第 6 个参数用于选择模式：
+client 参数依次为连接数、消息长度和每连接轮次（原生版本的 `messageSize` 包含 8 字节时间戳头），可选的第 6 个参数用于选择模式：
 
 * `verify`（默认）逐轮重新填充并校验回显，能发现数据错误，与参考示例一致。
 * `bench` 只填充一次 payload，读取回显但不比对，因此计时反映的是传输和事件处理本身，而不是数据生成的开销。各实现接受相同的参数：

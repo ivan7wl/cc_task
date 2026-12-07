@@ -1,5 +1,6 @@
 // epoll (Linux) or kqueue (macOS) + stackless cc_task: one task per connection, no thread per connection.
 // Compare this file with echo.js: arm(...) + CC_WAIT(t) is the C version of await.
+// Every client message starts with an 8-byte send time, so the client can time each round trip.
 
 #if !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
@@ -30,6 +31,10 @@
 
 #define BUF_SIZE (16 * 1024 - 64) // 64B io_mem + data buf = 16 KiB per server connection
 #define MAX_MESSAGE_SIZE (16 * 1024)
+#define MSG_TS_SIZE 8      // leading send timestamp in every client message: CLOCK_MONOTONIC nanoseconds
+#define RTT_MAX_EXP 40     // round-trip histogram ceiling: 2^40 ns, about 1.1 s
+#define RTT_SUB 32         // buckets per power of two, so percentiles stay within 1/32 of the value
+#define RTT_BUCKETS (RTT_SUB + (RTT_MAX_EXP - 4) * RTT_SUB)
 #define EV_BATCH 128
 #define LISTEN_BACKLOG 4096 // macOS clamps this to kern.ipc.somaxconn, 128 by default
 
@@ -46,6 +51,8 @@
 static int g_pfd = -1; // epoll or kqueue descriptor
 static int g_left, g_failed;
 static unsigned long long g_bytes;
+static unsigned long long g_rtt_samples, g_rtt_sum_ns, g_rtt_min_ns, g_rtt_max_ns;
+static unsigned long long g_rtt_hist[RTT_BUCKETS];
 
 static void die(const char *message)
 {
@@ -446,17 +453,111 @@ static cc_task_t *make_connect(void *mem, struct sockaddr_in addr)
     return task;
 }
 
+static unsigned long long now_ns(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
+}
+
+// The server never parses the payload, so the send time simply travels with the message
+// and comes back untouched: the client compares it against its own clock.
+static void put_timestamp(unsigned char *buf, unsigned long long ns)
+{
+    memcpy(buf, &ns, sizeof(ns));
+}
+
+static unsigned long long get_timestamp(const unsigned char *buf)
+{
+    unsigned long long ns;
+
+    memcpy(&ns, buf, sizeof(ns));
+    return ns;
+}
+
+// 32 buckets per power of two keeps the table at about a thousand entries while bounding
+// the error below 1/32 of the value: p50 and p99 stay comparable with the exact average.
+static size_t rtt_bucket(unsigned long long ns)
+{
+    int e;
+
+    if (ns < RTT_SUB)
+        return (size_t)ns; // exact below 32ns
+    e = 63 - __builtin_clzll(ns); // floor(log2(ns))
+    if (e > RTT_MAX_EXP)
+        e = RTT_MAX_EXP; // saturate: anything that slow lands in the last bucket
+    return RTT_SUB + (size_t)(e - 5) * RTT_SUB + (size_t)((ns >> (e - 5)) & (RTT_SUB - 1));
+}
+
+// Exclusive upper bound of a bucket in nanoseconds: the reported percentile is
+// never smaller than the real one.
+static unsigned long long rtt_bucket_upper(size_t i)
+{
+    if (i < RTT_SUB)
+        return (unsigned long long)i + 1;
+    i -= RTT_SUB;
+    return ((unsigned long long)(i % RTT_SUB) + RTT_SUB + 1) << (i / RTT_SUB);
+}
+
+static void record_rtt(unsigned long long ns)
+{
+    if (g_rtt_samples == 0 || ns < g_rtt_min_ns)
+        g_rtt_min_ns = ns;
+    if (ns > g_rtt_max_ns)
+        g_rtt_max_ns = ns;
+    g_rtt_samples++;
+    g_rtt_sum_ns += ns;
+    g_rtt_hist[rtt_bucket(ns)]++;
+}
+
+static void reset_rtt(void)
+{
+    memset(g_rtt_hist, 0, sizeof(g_rtt_hist));
+    g_rtt_samples = g_rtt_sum_ns = g_rtt_min_ns = g_rtt_max_ns = 0;
+}
+
+static unsigned long long rtt_percentile(double p)
+{
+    unsigned long long target, seen = 0;
+    size_t i;
+
+    if (g_rtt_samples == 0)
+        return 0;
+    target = (unsigned long long)(p * (double)g_rtt_samples + 0.999999); // nearest rank
+    for (i = 0; i < RTT_BUCKETS; ++i) {
+        seen += g_rtt_hist[i];
+        if (seen >= target) {
+            unsigned long long upper = rtt_bucket_upper(i);
+
+            return upper < g_rtt_max_ns ? upper : g_rtt_max_ns; // never above the exact max
+        }
+    }
+    return g_rtt_max_ns;
+}
+
+static void print_rtt(void)
+{
+    if (g_rtt_samples == 0)
+        return;
+    printf("rtt: samples=%llu min=%.1fus avg=%.1fus p50=%.1fus p99=%.1fus max=%.1fus\n", g_rtt_samples,
+           (double)g_rtt_min_ns / 1000.0, (double)g_rtt_sum_ns / (double)g_rtt_samples / 1000.0,
+           (double)rtt_percentile(0.50) / 1000.0, (double)rtt_percentile(0.99) / 1000.0,
+           (double)g_rtt_max_ns / 1000.0);
+}
+
+// The first MSG_TS_SIZE bytes hold the send timestamp, so the check pattern starts after it.
 static void fill_buf(unsigned char *buf, int len, int round)
 {
     int i;
-    for (i = 0; i < len; ++i)
+    for (i = MSG_TS_SIZE; i < len; ++i)
         buf[i] = (unsigned char)((i + round) & 0xff);
 }
 
 static int check_buf(const unsigned char *buf, int len, int round)
 {
     int i;
-    for (i = 0; i < len; ++i)
+    for (i = MSG_TS_SIZE; i < len; ++i)
         if (buf[i] != (unsigned char)((i + round) & 0xff))
             return -1;
     return 0;
@@ -465,6 +566,7 @@ static int check_buf(const unsigned char *buf, int len, int round)
 static cc_task_t *run_connection(struct sockaddr_in addr, int len, int rounds, int verify)
 {
     int fd = -1, off = 0, round = 0, err = 0;
+    unsigned long long sent_ns = 0;
     size_t alloc_size = (64 + (size_t)len + 63) & ~(size_t)63;
     void *io_mem = aligned_alloc(64, alloc_size);
     cc_task_t *task;
@@ -489,6 +591,8 @@ static cc_task_t *run_connection(struct sockaddr_in addr, int len, int rounds, i
         while (round < rounds) {
             if (verify)
                 fill_buf(buf, len, round);
+            $(sent_ns) = now_ns();
+            put_timestamp(buf, sent_ns);
             CC_AWAIT(t, make_write(io_mem, fd, buf, (size_t)len), ret);
             if (ret == 0) {
                 $(err) = 1;
@@ -504,10 +608,12 @@ static cc_task_t *run_connection(struct sockaddr_in addr, int len, int rounds, i
                 }
                 $(off) += (int)ret;
             }
-            if (verify && check_buf(buf, len, round) < 0) {
+            // verify also proves the echo really came back unchanged: same timestamp, same pattern
+            if (verify && (get_timestamp(buf) != sent_ns || check_buf(buf, len, round) < 0)) {
                 $(err) = 1;
                 goto out;
             }
+            record_rtt(now_ns() - sent_ns);
             $(round)++;
         }
 
@@ -591,6 +697,7 @@ static int run_client(const char *host, int port, int connections, int len, int 
         die("poll_open");
 
     g_left = connections;
+    reset_rtt();
     clock_gettime(CLOCK_MONOTONIC, &started);
     for (i = 0; i < connections; ++i) {
         cc_task_t *client = run_connection(addr, len, rounds, verify);
@@ -611,6 +718,7 @@ static int run_client(const char *host, int port, int connections, int len, int 
         seconds = 1e-9;
     printf("connections=%d failed=%d echoed=%llu bytes time=%.3fs rate=%.1f MiB/s\n", connections,
            g_failed, g_bytes, seconds, (double)g_bytes / seconds / (1024.0 * 1024.0));
+    print_rtt();
 
     close(g_pfd);
     g_pfd = -1;
@@ -644,6 +752,8 @@ static void usage(const char *program)
             "  %s server <port>\n"
             "  %s client <host> <port> <connections> <messageSize> <rounds> [verify|bench]\n"
             "\n"
+            "Every client message starts with an 8-byte send time, so messageSize must be > 8.\n"
+            "The client reports min/avg/p50/p99/max round-trip time for the whole run.\n"
             "verify (default) refills and checks every echoed byte, as the example does.\n"
             "bench fills the payload once and only counts the echoed bytes, so a timing\n"
             "run does not also measure payload generation.\n",
@@ -659,7 +769,7 @@ int main(int argc, char **argv)
     } else if ((argc == 7 || argc == 8) && strcmp(argv[1], "client") == 0) {
         int port = parse_number(argv[3], 1, 65535);
         int connections = parse_number(argv[4], 1, 1000000);
-        int len = parse_number(argv[5], 1, MAX_MESSAGE_SIZE);
+        int len = parse_number(argv[5], MSG_TS_SIZE + 1, MAX_MESSAGE_SIZE);
         int rounds = parse_number(argv[6], 1, 1000000);
         int verify = argc == 8 ? parse_mode(argv[7]) : 1;
         if (port >= 0 && connections >= 0 && len >= 0 && rounds >= 0 && verify >= 0)

@@ -58,7 +58,7 @@ In this example, coroutine B captures variable `c` by copying its current value 
 
 ## TCP echo server / client
 
-See `echo.c` in the `examples/` subdirectory for a single-threaded, highly concurrent TCP echo server/client implemented with cc_task, driven by `epoll` on Linux or `kqueue` on macOS (`make -C examples`, then `./examples/echo server 9000`). `echo.cpp` is the standard C++20 coroutine variant (built as `echo_cpp`), and `echo.js` is the corresponding JavaScript implementation using async/await.
+See `echo.c` in the `examples/` subdirectory for a single-threaded, highly concurrent TCP echo server/client implemented with cc_task, driven by `epoll` on Linux or `kqueue` on macOS (`make -C examples`, then `./examples/echo server 9000`). `echo.cpp` is the standard C++20 coroutine variant (built as `echo_cpp`), and `echo.js` is the corresponding JavaScript implementation using async/await. Both native clients stamp every message with an 8-byte send time and print min/avg/p50/p99/max round-trip times (`rtt:`), so the two implementations can be compared with identical commands; the JavaScript client is unchanged and still interoperates, because the server only echoes bytes.
 
 ### C and C++ resource comparison
 
@@ -73,6 +73,18 @@ Measured on Linux x86-64 with Clang 16 at `-O2`, using `bench` mode.
 | Total RSS at 1024 connections, 16 KiB | 17.43 MiB | 18.95 MiB | 17.53 MiB | 18.96 MiB | 1.09x / 1.08x |
 | User-mode instructions per 64 B message | 401 | 593 | 439 | 979 | 1.48x / 2.23x |
 | User-mode instructions per 16 KiB message | 721 | 778 | 518 | 1,166 | 1.08x / 2.25x |
+
+### C and C++ round-trip time comparison
+
+Same machine as above (Linux x86-64, Clang 16, `-O2` for both versions), `bench` mode, median of 15 runs. All runs keep `CC_CFG_RUNTIME_CHK` on (argument validation and other runtime sanity checks); turning it off is expected to improve performance further.
+
+| Scenario | C: throughput | C: p50 RTT | C: p99 RTT | C++: throughput | C++: p50 RTT | C++: p99 RTT |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 connection, 64 B, 2000 rounds | 3.8 MiB/s | 15.6 µs | 21.5 µs | 3.8 MiB/s | 15.6 µs | 22.5 µs |
+| 1 connection, 16 KiB, 1000 rounds | 632 MiB/s | 24.1 µs | 30.7 µs | 631 MiB/s | 24.1 µs | 31.2 µs |
+| 100 connections, 1 KiB, 500 rounds | 177 MiB/s | 540.7 µs | 1.05 ms | 175 MiB/s | 540.7 µs | 1.08 ms |
+| 1000 connections, 64 B, 200 rounds | 11.7 MiB/s | 5.11 ms | 6.29 ms | 11.5 MiB/s | 5.11 ms | 6.55 ms |
+| 1000 connections, 16 KiB, 50 rounds | 1047 MiB/s | 14.42 ms | 15.99 ms | 1035 MiB/s | 14.42 ms | 16.78 ms |
 
 # Features
 

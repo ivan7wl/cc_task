@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-This demo implements a TCP echo server and client. The server echoes every received byte unchanged, while clients establish connections concurrently, repeatedly send messages of a specified size, validate the echoed data, and report the byte count, elapsed time, and throughput.
+This demo implements a TCP echo server and client. The server echoes every received byte unchanged, while clients establish connections concurrently, repeatedly send messages of a specified size, validate the echoed data, and report the byte count, elapsed time, throughput, and round-trip time.
 
 `echo.js` is the JavaScript reference implementation. `echo.c` implements the same server and client using `cc_task + epoll (Linux) or kqueue (macOS)`. `echo.cpp` is the standard C++20 coroutine version, using the same backends directly with no third-party dependencies. All three use a single-threaded, highly concurrent model: an independent asynchronous task drives each connection and yields while waiting for IO, allowing one thread to handle many connections at once.
 
@@ -14,6 +14,28 @@ This demo implements a TCP echo server and client. The server echoes every recei
 - Each C connection uses one aligned allocation: the first 64 bytes hold `io_mem`, followed by the data buffer. connect/read/write reuse `io_mem` through `cc_task_init()`, and the parent connection releases the allocation when it ends.
 - The C implementation uses non-blocking sockets and level-triggered `epoll` / `kqueue`, focusing on clear concurrent asynchronous code rather than peak performance.
 - In the C++ version, `Task<T>` is a lazy child task: `co_await` starts it and resumes its parent on completion. The listener and each connection are eager `DetachedTask`s. `Socket` uses RAII to close descriptors and remove event registrations.
+- Every client message starts with an 8-byte send time (`CLOCK_MONOTONIC` in C, `std::chrono::steady_clock` in C++). The server never parses the payload, so the timestamp comes back unchanged and the client times each message against its own clock. `messageSize` includes this header, so it must be greater than 8.
+- The client summarizes round-trip times as min/avg/p50/p99/max from an 1184-entry log histogram (32 buckets per power of two, error within 1/32), so both native implementations can be compared with the same run. In `verify` mode the echoed timestamp must match exactly as well, which also catches corruption of the first bytes.
+
+## Round-trip time
+
+Each native client prints a per-message latency summary for the whole run:
+
+```sh
+./examples/echo client 127.0.0.1 9000 100 1024 500 bench
+connections=100 failed=0 echoed=51200000 bytes time=0.275s rate=177.3 MiB/s
+rtt: samples=50000 min=11.2us avg=531.3us p50=524.3us p99=1048.6us max=1309.5us
+
+./examples/echo_cpp client 127.0.0.1 9000 100 1024 500 bench
+connections=100 failed=0 echoed=51200000 bytes time=0.278s rate=175.9 MiB/s
+rtt: samples=50000 min=11.3us avg=538.5us p50=540.7us p99=1081.3us max=1406.2us
+```
+
+`min`, `avg` and `max` are exact; `p50` and `p99` are the upper bounds of log-histogram buckets, so they can be up to 1/32 above the real value. All of them cover the whole run, including the client's own write and read processing.
+
+Measured on Linux x86-64 (Ubuntu 22.04, Clang 16, `-O2` for both versions), with the server pinned to one core and the client to another. With 100+ connections in flight, each single-threaded process services all of them, so a round trip mostly measures queueing behind the other connections, which is why `min` is far below `avg`. Use fewer connections to see idle-link latency; the top-level README has a multi-scenario `bench` comparison table.
+
+`echo.js` is unaffected: the server only echoes bytes, so every client/server combination still interoperates. The JavaScript client sends no timestamp and prints no `rtt:` line.
 
 ## Code Mapping
 
@@ -68,7 +90,7 @@ node examples/echo.js server 9000
 node examples/echo.js client 127.0.0.1 9000 1000 1024 100
 ```
 
-The client parameters are the connection count, message size, and rounds per connection, in that order. An optional sixth parameter selects the mode:
+The client parameters are the connection count, message size, and rounds per connection, in that order. For the native clients the message size includes the 8-byte timestamp header. An optional sixth parameter selects the mode:
 
 * `verify` (default) refills and checks every echoed byte, so it catches corruption and reads like the reference example.
 * `bench` fills the payload once and reads the echo without comparing it, so a timing run measures transport and event handling instead of payload generation. All implementations accept the same argument:

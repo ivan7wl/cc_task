@@ -39,6 +39,10 @@ namespace {
 
 constexpr std::size_t kBufferSize = 16 * 1024 - 64;
 constexpr int kMaxMessageSize = 16 * 1024;
+constexpr int kMessageHeader = 8;      // leading send time in every client message
+constexpr int kRttMaxExp = 40;         // round-trip histogram ceiling: 2^40 ns, about 1.1 s
+constexpr std::size_t kRttSub = 32;    // buckets per power of two, so percentiles stay within 1/32
+constexpr std::size_t kRttBuckets = kRttSub + static_cast<std::size_t>(kRttMaxExp - 4) * kRttSub;
 constexpr int kEventBatch = 128;
 constexpr int kListenBacklog = 4096;
 
@@ -580,15 +584,115 @@ DetachedTask accept_connections(EventLoop &loop, Socket listener)
 }
 
 
+std::uint64_t now_ns()
+{
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
+// The server never parses the payload, so the send time travels with the message and
+// comes back untouched: the client compares it against its own clock.
+void put_timestamp(unsigned char *buffer, std::uint64_t ns)
+{
+    std::memcpy(buffer, &ns, sizeof(ns));
+}
+
+std::uint64_t get_timestamp(const unsigned char *buffer)
+{
+    std::uint64_t ns = 0;
+    std::memcpy(&ns, buffer, sizeof(ns));
+    return ns;
+}
+
+struct RttStats {
+    std::uint64_t samples = 0;
+    std::uint64_t sum_ns = 0;
+    std::uint64_t min_ns = 0;
+    std::uint64_t max_ns = 0;
+    std::array<std::uint64_t, kRttBuckets> buckets{};
+
+    // 32 buckets per power of two keeps the table at about a thousand entries while
+    // bounding the error below 1/32 of the value: p50 and p99 stay comparable with avg.
+    static std::size_t bucket_of(std::uint64_t ns) noexcept
+    {
+        int e;
+
+        if (ns < kRttSub)
+            return static_cast<std::size_t>(ns); // exact below 32ns
+        e = 63 - __builtin_clzll(ns); // floor(log2(ns))
+        if (e > kRttMaxExp)
+            e = kRttMaxExp; // saturate: anything that slow lands in the last bucket
+        return kRttSub + static_cast<std::size_t>(e - 5) * kRttSub +
+               static_cast<std::size_t>((ns >> (e - 5)) & (kRttSub - 1));
+    }
+
+    // Exclusive upper bound of a bucket in nanoseconds: the reported percentile is
+    // never smaller than the real one.
+    static std::uint64_t bucket_upper(std::size_t index) noexcept
+    {
+        if (index < kRttSub)
+            return index + 1;
+        index -= kRttSub;
+        return (static_cast<std::uint64_t>(index % kRttSub) + kRttSub + 1) << (index / kRttSub);
+    }
+
+    void record(std::uint64_t ns) noexcept
+    {
+        if (samples == 0 || ns < min_ns)
+            min_ns = ns;
+        if (ns > max_ns)
+            max_ns = ns;
+        ++samples;
+        sum_ns += ns;
+        ++buckets[bucket_of(ns)];
+    }
+
+    std::uint64_t percentile(double p) const noexcept
+    {
+        if (samples == 0)
+            return 0;
+        std::uint64_t target = static_cast<std::uint64_t>(p * static_cast<double>(samples) + 0.999999);
+        std::uint64_t seen = 0;
+
+        for (std::size_t i = 0; i < buckets.size(); ++i) {
+            seen += buckets[i];
+            if (seen >= target) {
+                std::uint64_t upper = bucket_upper(i);
+
+                return upper < max_ns ? upper : max_ns; // never above the exact max
+            }
+        }
+        return max_ns;
+    }
+};
+
+double to_us(std::uint64_t ns)
+{
+    return static_cast<double>(ns) / 1000.0;
+}
+
+void print_rtt(const RttStats &rtt)
+{
+    if (rtt.samples == 0)
+        return;
+    std::printf("rtt: samples=%llu min=%.1fus avg=%.1fus p50=%.1fus p99=%.1fus max=%.1fus\n",
+                static_cast<unsigned long long>(rtt.samples), to_us(rtt.min_ns),
+                to_us(rtt.sum_ns) / static_cast<double>(rtt.samples), to_us(rtt.percentile(0.50)),
+                to_us(rtt.percentile(0.99)), to_us(rtt.max_ns));
+}
+
+// The first kMessageHeader bytes hold the send time, so the check pattern starts after it.
 void fill_buf(unsigned char *buffer, int size, int round)
 {
-    for (int i = 0; i < size; ++i)
+    for (int i = kMessageHeader; i < size; ++i)
         buffer[i] = static_cast<unsigned char>((i + round) & 0xff);
 }
 
 bool check_buf(const unsigned char *buffer, int size, int round)
 {
-    for (int i = 0; i < size; ++i) {
+    for (int i = kMessageHeader; i < size; ++i) {
         if (buffer[i] != static_cast<unsigned char>((i + round) & 0xff))
             return false;
     }
@@ -599,6 +703,7 @@ struct ClientStats {
     int left = 0;
     int failed = 0;
     unsigned long long bytes = 0;
+    RttStats rtt;
 };
 
 struct ClientCompletion {
@@ -629,6 +734,8 @@ DetachedTask run_connection(EventLoop &loop, struct sockaddr_in addr, int size, 
         for (int round = 0; round < rounds; ++round) {
             if (verify)
                 fill_buf(buffer.get(), size, round);
+            std::uint64_t sent_ns = now_ns();
+            put_timestamp(buffer.get(), sent_ns);
             bool written = co_await make_write(loop, socket.get(), buffer.get(), buffer_size);
             if (!written)
                 co_return;
@@ -641,8 +748,11 @@ DetachedTask run_connection(EventLoop &loop, struct sockaddr_in addr, int size, 
                     co_return;
                 offset += static_cast<int>(count);
             }
-            if (verify && !check_buf(buffer.get(), size, round))
+            // verify also proves the echo really came back unchanged: same timestamp, same pattern
+            if (verify && (get_timestamp(buffer.get()) != sent_ns ||
+                           !check_buf(buffer.get(), size, round)))
                 co_return;
+            stats.rtt.record(now_ns() - sent_ns);
         }
 
         stats.bytes += static_cast<unsigned long long>(size) * static_cast<unsigned long long>(rounds);
@@ -699,6 +809,7 @@ int run_client(const char *host, int port, int connections, int size, int rounds
     std::printf("connections=%d failed=%d echoed=%llu bytes time=%.3fs rate=%.1f MiB/s\n",
                 connections, stats.failed, stats.bytes, seconds,
                 static_cast<double>(stats.bytes) / seconds / (1024.0 * 1024.0));
+    print_rtt(stats.rtt);
     return stats.failed == 0 ? 0 : 1;
 }
 
@@ -728,6 +839,8 @@ void usage(const char *program)
                  "  %s server <port>\n"
                  "  %s client <host> <port> <connections> <messageSize> <rounds> [verify|bench]\n"
                  "\n"
+                 "Every client message starts with an 8-byte send time, so messageSize must be > 8.\n"
+                 "The client reports min/avg/p50/p99/max round-trip time for the whole run.\n"
                  "verify (default) refills and checks every echoed byte, as the example does.\n"
                  "bench fills the payload once and only counts the echoed bytes, so a timing\n"
                  "run does not also measure payload generation.\n",
@@ -747,7 +860,7 @@ int main(int argc, char **argv)
         } else if ((argc == 7 || argc == 8) && std::strcmp(argv[1], "client") == 0) {
             int port = parse_number(argv[3], 1, 65535);
             int connections = parse_number(argv[4], 1, 1000000);
-            int size = parse_number(argv[5], 1, kMaxMessageSize);
+            int size = parse_number(argv[5], kMessageHeader + 1, kMaxMessageSize);
             int rounds = parse_number(argv[6], 1, 1000000);
             int verify = argc == 8 ? parse_mode(argv[7]) : 1;
             if (port >= 0 && connections >= 0 && size >= 0 && rounds >= 0 && verify >= 0)

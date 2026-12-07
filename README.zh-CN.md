@@ -58,7 +58,7 @@ A: B end, code = 12
 
 ## TCP echo server / client
 
-见 `examples/` 子目录中的 `echo.c`，是用 cc_task 实现的单线程多并发 TCP echo server / client，Linux 上由 `epoll` 驱动、macOS 上由 `kqueue` 驱动（`make -C examples`，然后 `./examples/echo server 9000`）。`echo.cpp` 是标准 C++20 coroutine 版本（构建为 `echo_cpp`），`echo.js` 是对应的使用 async/await 实现的 JavaScript 版本。
+见 `examples/` 子目录中的 `echo.c`，是用 cc_task 实现的单线程多并发 TCP echo server / client，Linux 上由 `epoll` 驱动、macOS 上由 `kqueue` 驱动（`make -C examples`，然后 `./examples/echo server 9000`）。`echo.cpp` 是标准 C++20 coroutine 版本（构建为 `echo_cpp`），`echo.js` 是对应的使用 async/await 实现的 JavaScript 版本。两个原生版本的 client 都会在每条消息前写入 8 字节发送时间，并输出 min/avg/p50/p99/max 往返时延（`rtt:`），因此可以用同一套命令对比两种实现；JS client 未做改动，由于 server 只是原样回显字节，仍可互通。
 
 ### C 与 C++ 资源占用对比
 
@@ -73,6 +73,18 @@ A: B end, code = 12
 | 16 KiB、1024 连接总 RSS | 17.43 MiB | 18.95 MiB | 17.53 MiB | 18.96 MiB | 1.09x / 1.08x |
 | 每 64 B 消息用户态指令数 | 401 | 593 | 439 | 979 | 1.48x / 2.23x |
 | 每 16 KiB 消息用户态指令数 | 721 | 778 | 518 | 1,166 | 1.08x / 2.25x |
+
+### C 与 C++ 往返时延（RTT）对比
+
+与上表同一台机器（Linux x86-64，Clang 16，两个版本都用 `-O2`），`bench` 模式，取 15 次运行的中位数。C 测试均开启 `CC_CFG_RUNTIME_CHK`（参数校验等运行时检查），关掉它预计性能会更好。
+
+| 场景 | C：吞吐 | C：p50 RTT | C：p99 RTT | C++：吞吐 | C++：p50 RTT | C++：p99 RTT |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 连接，64 B，2000 轮 | 3.8 MiB/s | 15.6 µs | 21.5 µs | 3.8 MiB/s | 15.6 µs | 22.5 µs |
+| 1 连接，16 KiB，1000 轮 | 632 MiB/s | 24.1 µs | 30.7 µs | 631 MiB/s | 24.1 µs | 31.2 µs |
+| 100 连接，1 KiB，500 轮 | 177 MiB/s | 540.7 µs | 1.05 ms | 175 MiB/s | 540.7 µs | 1.08 ms |
+| 1000 连接，64 B，200 轮 | 11.7 MiB/s | 5.11 ms | 6.29 ms | 11.5 MiB/s | 5.11 ms | 6.55 ms |
+| 1000 连接，16 KiB，50 轮 | 1047 MiB/s | 14.42 ms | 15.99 ms | 1035 MiB/s | 14.42 ms | 16.78 ms |
 
 # 特点
 
