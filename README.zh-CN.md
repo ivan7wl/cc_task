@@ -155,7 +155,7 @@ CC_END(t);
 
 ## 运行任务
 
-用 `cc_task_resume(&t)` 推动任务 `*t`，返回值是这次的运行状态。`cc_tr_end` 表示任务链结束且无后继，此时 `*t` 为 `NULL`。返回 `cc_tr_yield` 或 `cc_tr_wait` 时，再次调用从恢复点继续。
+用 `cc_task_resume(&t)` 推动任务 `*t`，返回值是这次的运行状态。`cc_tr_end` 表示任务链结束且无后继，此时 `*t` 是最终结束的任务，可能已自动释放，不能解引用。返回 `cc_tr_yield` 或 `cc_tr_wait` 时，再次调用从恢复点继续。
 
 ```c
 CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t);
@@ -213,7 +213,7 @@ typedef enum _cc_tr_e
 
 | 值 | 含义 |
 |---|---|
-| `cc_tr_end` | 任务链结束 (end或abort)，且无后继。`cc_task_resume()` 返回它时，`*t` 为 `NULL`。 |
+| `cc_tr_end` | 任务链结束 (end或abort)，且无后继。`*t` 是最终结束的任务，可能已自动释放。 |
 | `cc_tr_yield` | 主动让出，可继续恢复 |
 | `cc_tr_wait` | 挂起等待，由调用方决定何时恢复 |
 | `cc_tr_trans` | 有栈任务转移时在内部使用，外部调用方通常看不到 |
@@ -274,7 +274,7 @@ CC_PORT_THREAD_LOCAL cc_port_task_slot_t cc_port_task_slot_default;
 
 | 字段 | 作用 |
 |---|---|
-| `current` | 最后一次调用的任务。通过 `cc_task_current()` 获取；注意该值有时效性，每次有任务恢复时会被覆盖 |
+| `current` | 最后一次调用的任务，包括可能已自动释放的最终结束任务；若已自动释放则不能解引用 |
 | `ret` | `CC_END(t, value)`、`CC_EXIT(t, value)`、`cc_tstack_exit(value)` 中指定的可选的任务返回值。通过 `cc_task_ret()` 获取；注意该值有时效性，每次有任务结束时会被覆盖 |
 
 ## 主要接口
@@ -369,7 +369,7 @@ cc_tr_e cc_task_resume(cc_task_t **t);
 
 协程的**恢复**操作，即推动 `*t` 运行：第一次从入口进入，之后从上次的恢复点继续，直到任务挂起 (yield, wait)，或这条任务链结束。
 
-返回值是这次的运行状态 `cc_tr_e`。`cc_tr_end` 表示任务链结束，且无后继，此时 `*t` 也是 `NULL`。有后继时不会把 `cc_tr_end` 交回调用方，而是接着运行 `next`。`cc_tr_yield` 或 `cc_tr_wait` 表示还停在恢复点上，再次调用从那里继续。
+返回值是这次的运行状态 `cc_tr_e`。`cc_tr_end` 表示任务链结束且无后继，此时 `*t` 是最终结束的任务，可能已自动释放。有后继时不会把 `cc_tr_end` 交回调用方，而是接着运行 `next`。`cc_tr_yield` 或 `cc_tr_wait` 表示还停在恢复点上，再次调用从那里继续。
 
 `t` 是二级指针，既做输入也做输出。transfer 或 await 之后，`*t` 会改成当前应继续推动的任务。不要传入 `NULL`，也不要对已经自动释放的任务调用。这个返回值不是 `CC_END()` 保存的结束值。
 
@@ -399,7 +399,7 @@ cc_uintptr cc_task_ret(void);
 cc_task_t *cc_task_current(void);
 ```
 
-返回当前线程最近运行的任务。还没有任务运行过，或任务结束且无后继时，返回 `NULL`。
+返回当前线程最近运行的任务；尚未运行过任务时返回 `NULL`。任务结束后可能是已自动释放的最终任务，不能解引用。
 
 ### `cc_task_ended`
 

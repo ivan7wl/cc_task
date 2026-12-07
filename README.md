@@ -150,7 +150,7 @@ If dynamic allocation is unavailable, disable `CC_CFG_USE_MALLOC` and use only t
 
 ## Running Tasks
 
-Use `cc_task_resume(&t)` to drive task `*t`. The return value reports the result of this run. `cc_tr_end` means the task chain has ended with no continuation, and `*t` is then `NULL`. On `cc_tr_yield` or `cc_tr_wait`, calling it again resumes from the saved point.
+Use `cc_task_resume(&t)` to drive task `*t`. The return value reports the result of this run. `cc_tr_end` means the task chain has ended with no continuation, and `*t` is the final ended task that may be automatically freed. Do not dereference such a pointer. On `cc_tr_yield` or `cc_tr_wait`, calling it again resumes from the saved point.
 
 ```c
 CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t);
@@ -208,7 +208,7 @@ typedef enum _cc_tr_e
 
 | Value | Meaning |
 |---|---|
-| `cc_tr_end` | Task chain ended (end or abort), with no continuation. `*t` is `NULL` when `cc_task_resume()` returns this value. |
+| `cc_tr_end` | Task chain ended (end or abort), with no continuation. `*t` is the final ended task that may be automatically freed. |
 | `cc_tr_yield` | Voluntarily yielded; can be resumed. |
 | `cc_tr_wait` | Suspended; the caller decides when to resume. |
 | `cc_tr_trans` | Used internally during stackful transfers and normally invisible to external callers. |
@@ -269,7 +269,7 @@ For environments without thread-local storage, define `CC_PORT_THREAD_LOCAL` as 
 
 | Field | Purpose |
 |---|---|
-| `current` | Most recently entered task, obtained with `cc_task_current()`. This value is transient and is overwritten whenever a task is resumed. |
+| `current` | Most recently entered task, including the final ended task that may be automatically freed. Do not dereference an auto-freed pointer. |
 | `ret` | Optional completion value set by `CC_END(t, value)`, `CC_EXIT(t, value)`, or `cc_tstack_exit(value)`, obtained with `cc_task_ret()`. This value is transient and is overwritten whenever a task ends. |
 
 ## Main Interfaces
@@ -364,7 +364,7 @@ cc_tr_e cc_task_resume(cc_task_t **t);
 
 The coroutine **resume** operation drives `*t`: the first call enters at the task entry, and subsequent calls continue from the latest resume point until the task suspends (yield or wait) or the chain ends.
 
-The return value is the run's `cc_tr_e` state. `cc_tr_end` means the chain has ended with no continuation, and `*t` is `NULL`. With a continuation, `cc_tr_end` is not returned to the caller; `next` runs instead. `cc_tr_yield` or `cc_tr_wait` means the task remains at a resume point and can continue from there on the next call.
+The return value is the run's `cc_tr_e` state. `cc_tr_end` means the chain has ended with no continuation, and `*t` is the final ended task that may be automatically freed. With a continuation, `cc_tr_end` is not returned to the caller; `next` runs instead. `cc_tr_yield` or `cc_tr_wait` means the task remains at a resume point and can continue from there on the next call.
 
 `t` is a pointer-to-pointer used for both input and output. After transfer or await, `*t` is updated to the task that should be driven next. Do not pass `NULL` or a pointer to an automatically freed task. This return value is not the completion value saved by `CC_END()`.
 
@@ -394,7 +394,7 @@ Returns the most recently saved task completion value on this thread. Tasks set 
 cc_task_t *cc_task_current(void);
 ```
 
-Returns the task most recently run on this thread, or `NULL` if no task has run or a task ended with no continuation.
+Returns the task most recently run on this thread, or `NULL` before any task has run. On `cc_tr_end`, this is the final ended task that may be automatically freed; do not dereference it in that case.
 
 ### `cc_task_ended`
 

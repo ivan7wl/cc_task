@@ -56,7 +56,7 @@ cc_tr_e cc_task_end(cc_task_t *t)
 {
 #if CC_CFG_TASK_STACKFUL
     // stackful task should use return cc_tr_end instead of call this, but here just in case
-    if (CC_UNLIKELY(cc_tstack_is_stackful(t) && cc_task_current() == t))
+    if (CC_UNLIKELY(cc_tstack_is_stackful(t) && cc_tstack_is_running(t) && cc_task_current() == t))
     {
         cc_tstack_exit(cc_task_ret());
     }
@@ -69,7 +69,6 @@ cc_tr_e cc_task_end(cc_task_t *t)
 
     if (!up)
     {
-        CC_PORT_SET_CURRENT_TASK(CC_NULL);
         cc_task_free(t);
         return cc_tr_end;
     }

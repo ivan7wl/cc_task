@@ -388,7 +388,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     runner_ctx_t *ctx     = _runner_ctx(runner);
     cc_task_t    *current = cc_task_current();
 
-    node->task = current; // track latest task on task chain
+    node->task = current; // track latest task on task chain, including the final ended task
     CC_PORT_SET_CURRENT_TASK(runner);
 
     switch (ret)
@@ -412,7 +412,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
 
     case cc_tr_end:
-        if (CC_UNLIKELY(CHK && (current || ctx->alive == 0)))
+        if (CC_UNLIKELY(CHK && (!current || ctx->alive == 0)))
         {
             _runner_bug("cc_runner: invalid end state");
         }

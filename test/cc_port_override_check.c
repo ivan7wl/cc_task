@@ -70,7 +70,7 @@ int main(void)
         CC_BEGIN(t);
         CC_END(t, 0x42);
     });
-    if (!t || cc_task_resume(&t) != cc_tr_end || t ||
+    if (!t || cc_task_resume(&t) != cc_tr_end || !t || cc_task_current() != t ||
         cc_task_ret() != 0x42 || s_allocs != 1 || s_frees != 1)
     {
         printf("cc_port_override: root auto free FAILED (alloc=%d free=%d)\n", s_allocs, s_frees);
@@ -98,7 +98,7 @@ int main(void)
     }
     cc_task_t *cur = runner;
     if (cc_task_resume(&cur) != cc_tr_yield || cc_task_resume(&cur) != cc_tr_end ||
-        cur != NULL || s_allocs != 4 || s_frees != 4)
+        cur != runner || cc_task_current() != runner || s_allocs != 4 || s_frees != 4)
     {
         printf("cc_port_override: runner single block FAILED (alloc=%d free=%d)\n", s_allocs, s_frees);
         return 1;

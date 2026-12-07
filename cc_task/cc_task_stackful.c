@@ -105,15 +105,13 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
 
     if (CC_UNLIKELY(CHK && t->lc == CC_LC_DONE)) // ended: same answer as a stackless task
     {
-        CC_PORT_SET_CURRENT_TASK(CC_NULL);
         return cc_tr_end;
     }
 
     void *sp = ts->saved; // my own resume point, NULL before the first run
     if (CC_UNLIKELY(t->lc == CC_LC_ABORT && !sp))
     {
-        CC_PORT_SET_CURRENT_TASK(CC_NULL); // owner stack: cc_task_end() is allowed here
-        return cc_task_end(t);             // aborted before it ever ran, nothing to unwind
+        return cc_task_end(t); // aborted before it ever ran, nothing to unwind
     }
 
     ts->running = CC_TRUE;
@@ -137,7 +135,6 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
         cc_task_t *done = cc_task_current();
 
         // running is false and execution is back on the owner stack
-        CC_PORT_SET_CURRENT_TASK(CC_NULL);
         return cc_task_end(done);
     }
 
@@ -251,6 +248,11 @@ static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE con
 cc_bool cc_tstack_is_stackful(const cc_task_t *t)
 {
     return (t->flags & cc_tf_stackful) ? CC_TRUE : CC_FALSE;
+}
+
+cc_bool cc_tstack_is_running(const cc_task_t *t)
+{
+    return CC_TSTACK((cc_task_t *)t)->running ? CC_TRUE : CC_FALSE;
 }
 
 //--------------------------------------------------------------------------------------------------------

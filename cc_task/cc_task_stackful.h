@@ -19,6 +19,9 @@ extern "C" {
 /** CC_TRUE if live t is stackful */
 cc_bool cc_tstack_is_stackful(const cc_task_t *t);
 
+/** CC_TRUE if stackful t is currently running on its own stack */
+cc_bool cc_tstack_is_running(const cc_task_t *t);
+
 //--------------------------------------------------------------------------------------------------------
 // public api
 

@@ -68,7 +68,7 @@ CC_INLINE cc_port_task_slot_t *cc_port_task_slot(void)
 #define CC_PORT_TASK_SLOT()         cc_port_task_slot()
 #endif
 
-// current task of this thread, NULL before the first one and after a root task ends
+// current task of this thread
 #ifndef CC_PORT_CURRENT_TASK
 CC_INLINE cc_task_t *cc_port_current_task(void)
 {

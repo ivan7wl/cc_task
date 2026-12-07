@@ -45,7 +45,7 @@ static void test_block_init(void)
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
+    CHECK(cc_task_resume(&t) == cc_tr_end && t && cc_task_current() == t);
     CHECK(cc_task_ret() == 0x11 && value == 0x10);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -84,7 +84,7 @@ static void test_conv_init(void)
         return;
     }
 
-    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
+    CHECK(cc_task_resume(&t) == cc_tr_end && t && cc_task_current() == t);
     CHECK(cc_task_ret() == 0x21);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -120,7 +120,7 @@ static void test_stack_conv_init(void)
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
+    CHECK(cc_task_resume(&t) == cc_tr_end && t && cc_task_current() == t);
     CHECK(cc_task_ret() == 0x31);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -154,7 +154,7 @@ static void test_stack_block_init(void)
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_task_resume(&t) == cc_tr_end && !t);
+    CHECK(cc_task_resume(&t) == cc_tr_end && t && cc_task_current() == t);
     CHECK(cc_task_ret() == 0x41 && value == 0x40);
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
@@ -193,7 +193,7 @@ static void test_runner_init(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     CHECK(CC_CTX(a, nm_ctx)->value == 2 && CC_CTX(b, nm_ctx)->value == 12);
     CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(b) == CC_TRUE);
     CHECK(!a->ext && !b->ext);
@@ -228,7 +228,7 @@ static void test_runner_abort(void)
     CHECK(CC_CTX(a, nm_ctx)->value == 0);
 
     cur = a; // direct WAIT wake propagates the pending abort in resume_hook
-    CHECK(cc_task_resume(&cur) == cc_tr_end && !cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     CHECK(cc_task_aborted(a) == CC_TRUE);
     CHECK(CC_CTX(a, nm_ctx)->value == 0x51);
     CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(runner) == CC_TRUE);

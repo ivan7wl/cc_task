@@ -57,7 +57,7 @@ static void test_conv(void)
     CHECK(CTX(t)->step == 4);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
-    CHECK(!t);
+    CHECK(t && cc_task_current() == t);
     CHECK(s_observed.step == 5);
     CHECK(cc_task_ret() == 0x11);
 }
@@ -124,7 +124,7 @@ static void test_conv_await(void)
     CHECK(p);
 
     CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(!p);
+    CHECK(p && cc_task_current() == p);
     CHECK(s_observed.rc == 0x56);   // the child end value was copied before release
     CHECK(cc_task_ret() == 0x57);
 }

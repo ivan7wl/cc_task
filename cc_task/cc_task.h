@@ -94,7 +94,8 @@ cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk);
 
 #endif // CC_CFG_TASK_BLOCK
 
-/** Run *t and return its cc_tr_e result; transfer/await may update *t; root end sets *t = NULL. */
+/** Run *t and return its cc_tr_e result; transfer/await may update *t.
+ *  On cc_tr_end, *t is the final ended task that may be automatically freed. */
 CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t)
 {
     cc_tr_e ret = cc_task_call(*t, *t, (*t)->ctx);

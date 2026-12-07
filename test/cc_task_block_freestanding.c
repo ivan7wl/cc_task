@@ -74,7 +74,7 @@ CC_NORETURN void _start(void)
     {
         process_exit(22);
     }
-    if (cc_task_resume(&cur) != cc_tr_end || cur || cc_task_ret() != 8)
+    if (cc_task_resume(&cur) != cc_tr_end || cur != task || cc_task_current() != task || cc_task_ret() != 8)
     {
         process_exit(23);
     }
