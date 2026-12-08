@@ -228,6 +228,171 @@ for (;;)
 * Stackless resumption is implemented with switch-case jumps, so do not write another switch-case between `CC_BEGIN()` and `CC_END()`.
 * Await and transfer are fundamentally tail calls. Use at least `-O1` to ensure tail-call optimization; otherwise, task transfers may overflow the stack.
 
+# The Design of cc_task
+
+cc_task is designed to be extremely lightweight and efficiency-first: zero abstraction overhead, a small and intuitive interface, and functionality extended through composition.
+
+The main interface consists of just a few calls such as `new/init` and `resume`, and the core code is only a few dozen lines. A stackless coroutine object reuses the clang blocks closure object: its control header is only 32/20 bytes on 64-bit/32-bit platforms, and in most cases the entire coroutine, context included, fits into a single CPU cache line. Control-flow transfer is one indirect tail call and return. Memory usage and instruction dispatch are pushed to their physical limits.
+
+Through the uniform `cc_task_t` object interface, cc_task implements stackless closure coroutines, stackless function-pointer coroutines, stackful coroutines, and concurrent task groups (`cc_runner`). Users drive all of them with the same `resume` or `await` calls.
+
+Features such as stackful coroutines and concurrent task groups are independent modules that can be composed and trimmed away when unused. Platform-dependent interfaces can likewise be overridden or trimmed. For example, the `new` task-creation interfaces depend on `malloc/free`; they can be overridden with a custom task pool for even better performance, or `CC_CFG_USE_MALLOC` can remove the allocation dependency entirely so that only the `init` interfaces remain, which suits bare metal and other resource-constrained targets.
+
+## Task Objects and Lifecycle
+
+Every cc_task coroutine is a `cc_task_t` object: stackless closure tasks, stackless function-pointer tasks, stackful tasks (closure or function pointer), and runner task groups are all `cc_task_t`. All of a task's context is stored in its `cc_task_t` — including the stack of a stackful coroutine.
+
+Tasks are created through two kinds of interfaces, `new` and `init`. The former allocates all the memory a task needs in a single allocation and frees it automatically when the task ends. The latter creates the task on caller-provided memory and does not depend on any allocation interface.
+
+External code resumes a task to drive it until `cc_tr_end` is returned, at which point the task's lifecycle ends and its resources are released automatically (tasks created with `init` are not freed automatically). A task can await a child task, much like async/await in higher-level languages such as JavaScript and C#; when the child ends, the parent continues running.
+
+Tasks support an optional completion value, with promise/future-like semantics.
+
+Tasks also support structured cancellation (abort) and cleanup. `CC_THROW_ON` raises an exception and jumps to `CC_CATCH` to run the cleanup logic; external code can likewise cancel a task with `cc_task_abort()`, and the next resume runs the cleanup logic at `CC_CATCH`.
+
+## Closures and Function Pointers
+
+The pain point of stackless coroutines is that stack variables cannot be used across suspension points. Writing one means carefully distinguishing state that must survive suspension from other stack variables and managing that context by hand, which is tedious and error-prone.
+
+The benefit of closures is automatic context. The compiler captures and promotes all context variables into the closure, and cc_task then moves the closure into heap memory, so those variables survive suspension points while remaining as natural to use as ordinary stack variables. Take sending data in the echo server from `examples/echo.c` as an example:
+
+```c
+static cc_task_t *make_write(void *mem, int fd, const void *buf, size_t len)
+{
+    cc_size off = 0;
+    cc_task_t *task = cc_task_init(mem, 64, CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        while (off < len) {
+            cc_intptr n = (cc_intptr)send(fd, (const unsigned char *)buf + off, len - off, SEND_FLAGS);
+            if (n > 0) {
+                $(off) += (cc_size)n;
+                continue;
+            }
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                arm(fd, t, IO_WRITE);
+                CC_WAIT(t);
+                continue;
+            }
+            break;
+        }
+        CC_END(t, off == len);
+    });
+
+    if (task == NULL)
+        die("cc_task_init 64");
+    return task;
+}
+```
+
+The `send` system call may fail or send only part of the data, so the coroutine waits until the socket is ready again. Variables such as `fd`, `buf`, `len`, and `off` record the context of the data sent so far, and the next resume continues from where it left off.
+
+This example shows the convenience of closures: there is no need to manage the context state explicitly; the code simply uses it naturally.
+
+For comparison, here is the equivalent implementation with a plain function pointer and `cc_tconv_init`:
+
+```c
+typedef struct
+{
+    const unsigned char *buf;
+    cc_size len;
+    cc_size off;
+    int fd;
+} write_conv_ctx;
+
+static cc_tr_e write_conv_body(cc_task_t *t, void *_, void *ctx)
+{
+    write_conv_ctx *c = (write_conv_ctx *)ctx;
+
+    CC_BEGIN(t);
+    while (c->off < c->len) {
+        cc_intptr n = (cc_intptr)send(c->fd, c->buf + c->off, c->len - c->off, SEND_FLAGS);
+        if (n > 0) {
+            c->off += (cc_size)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            arm(c->fd, t, IO_WRITE);
+            CC_WAIT(t);
+            continue;
+        }
+        break;
+    }
+    CC_END(t, c->off == c->len);
+}
+
+static cc_task_t *make_write_conv(void *mem, int fd, const void *buf, size_t len)
+{
+    write_conv_ctx ctx = { (const unsigned char *)buf, (cc_size)len, 0, fd };
+    cc_task_t *task = cc_tconv_init(mem, 64, write_conv_body, &ctx, sizeof(ctx));
+
+    if (task == NULL)
+        die("cc_tconv_init 64");
+    return task;
+}
+```
+
+As shown, a function pointer requires defining and maintaining each task's context by hand, while a closure is much more concise and natural. Underneath, however, the two versions are completely equivalent: the closure is just "syntactic sugar" provided by the compiler.
+
+## Local Continuations
+
+A local continuation (lc) saves the program's resume point in a stackless coroutine. The *set* operation saves the current position into the lc, and *resume* jumps to the position previously saved in the lc and continues running.
+
+In C, an lc is usually implemented with switch-case jumps, as in *protothreads*: *set* stores the current line number into the lc through the `__LINE__` macro and also uses that line number for a `case` label, while *resume* is the `switch` jump that dispatches on the saved lc value to the `case` of the corresponding line. This lets a coroutine save its current position (the resume point) and return, then jump straight back to that resume point on the next call.
+
+cc_task's lc optimizes this further on top of protothreads. The `__COUNTER__` macro generates file-level increasing labels, an enum constant defined in each function serves as the starting value, and the coroutine body uses the relative difference from that start to produce an increasing sequence 0, 1, 2, ... as `case` labels. Because every function's lc is an increasing sequence starting at 0, the compiler can generate denser jump tables and more efficient branch instructions, and the lc's storage can be further compressed to 1 byte.
+
+Through this extreme optimization of local continuations, cc_task squeezes memory and runtime overhead even further.
+
+## Control-Flow Transfer
+
+Control-flow transfer in cc_task is simply a tail call through a function pointer. Combined with the resume points saved in the lc, this implements symmetric transfer (trans), await, exec, and other control flows. Tail-call optimization keeps the stack balanced during transfers so that it does not grow: await can nest to any depth without overflowing the stack, because cc_task flattens the control flow into a task chain.
+
+```text
+[A] await [B]:
+[A] --(trans)--> [B]; [B] yield, ...; [B] end; [B] --(trans)--> [A]; [A] continue;
+```
+
+`cc_task_resume(cc_task_t **t)` is the interface that drives this chain. Each call advances the chain until the last task ends and returns `cc_tr_end`. The parameter `t` is a pointer-to-pointer: on input it is the task to drive, and on return the chain's current task is written back into `t`, so the caller's next call keeps driving the new task pointed to by `t`.
+
+In the diagram above, task A awaits B. After `cc_task_resume(A)`, A saves its lc and tail-calls B; when B yields, `cc_task_resume(A)` returns, and by then the task stored in `t` has been updated to B. Continuing with `cc_task_resume(B)`, B eventually ends and transfers back to A, which resumes from its saved lc.
+
+## Stackful Coroutines
+
+With the help of closures, stackless coroutines already feel close to stackful ones, but they can only return and resume at the top level of the coroutine body. If coroutine A calls an ordinary function B and B needs to yield, B must itself be rewritten as a coroutine and written as A awaiting B — what other languages often call the async contagion problem.
+
+Stackful coroutines solve this: they can return and resume at any function-call depth. The cost is that each coroutine needs its own stack, and switching has to save and restore many CPU registers, so both storage and instruction overhead are orders of magnitude higher than for stackless coroutines. Stackful coroutines therefore suit performance-insensitive code or quickly adapting legacy code.
+
+cc_task's stackful coroutines share the same `cc_task_t` abstraction as stackless ones, so callers need not care whether a task is stackful or stackless. Stackful and stackless coroutines can also transfer to each other seamlessly.
+
+## Concurrent Task Groups
+
+For task concurrency, cc_task does not implement a scheduler. Instead, the runner provides a concurrent task group, and a runner is itself an awaitable `cc_task_t`, unified with ordinary coroutines.
+
+Resuming or awaiting a runner drives the tasks in the group in turn. A task in the group can also be resumed directly: for example, when a task is waiting for an external event, resume it directly to wake it once the event arrives. Runners can be nested — a group member can be another runner — forming a task tree, and aborting a runner aborts every task in the whole tree.
+
+A runner is join-all by default: it ends only after every task in the group has ended. It also supports join-any mode, in which the runner returns `cc_tr_any` whenever a task in the group ends and the caller can query the finished task's information. After the last task has ended, keep driving the runner so that it ends itself and returns `cc_tr_end`.
+
+## The cc_list Intrusive Linked List
+
+cc_list is an intrusive doubly linked list. Compared with the classic Linux kernel `list_head`, cc_list's pointers point directly at the outer containers of the list, so traversal never needs `container_of` to recover the container. For the head node, cc_list uses a *shadow container*: the head needs only the list-node entity, not a whole container.
+
+```text
+┌─────────────────────────────────────────────┐
+└►........... ┌─►┌─────────┐ ┌─►┌─────────┐   │
+  :  shadow : │  │container│ │  │container│   │
+  :         : │  │         │ │  │         │   │
+  :         : │  │         │ │  │         │   │
+  ├─────────┤ │  ├─────────┤ │  ├─────────┤   │
+  │   head  ├─┘  │   node  │─┘  │   node  │───┘
+  ├─────────┤    ├─────────┤    ├─────────┤
+  ...........    └─────────┘    └─────────┘
+```
+
 # License
 
 cc_task is licensed under [Apache License 2.0](LICENSE), allowing commercial use, modification, closed-source integration, and static linking. Downstream projects distributing products containing this library must comply with the license and retain the copyright and attribution notices in [NOTICE](NOTICE).

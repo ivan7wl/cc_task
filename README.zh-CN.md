@@ -228,6 +228,171 @@ for (;;)
 * 无栈协程恢复用 switch-case 跳转实现，`CC_BEGIN()` 和 `CC_END()` 之间不能再写 switch-case。
 * await 和 transfer 本质上是函数尾调用，建议至少使用 `-O1`，以保证尾调用优化；否则任务转移可能导致爆栈。
 
+# cc_task 的设计
+
+cc_task 的设计原则是极致轻量，效率第一，0抽象开销，接口简洁，符合直觉，通过组合实现功能扩展。
+
+cc_task 的主要接口只有 `new/init` , `resume` 等几个，核心代码只有几十行；无栈协程对象复用 clang blocks 闭包对象，控制头在64位和32位平台下只有 32/20 字节，大部分场景中整个协程的所有上下文能塞进单条 CPU cache line 中；协程控制流转移就是1次函数指针尾调用和返回。内存占用和指令分发都压榨到了物理极限。
+
+cc_task 通过统一的 `cc_task_t` 对象接口，实现了无栈闭包协程，无栈函数指针协程，有栈协程，并发协程组（`cc_runner`）。使用者通过统一的 `resume` 或 `await` 调用即可。
+
+cc_task 的有栈协程，并发协程组等功能都是独立的模块，可以组合使用，不用时可以裁剪。平台依赖接口也可以覆写或裁剪。比如创建协程的 `new` 接口依赖 `malloc/free`，可以覆写为自己实现的 task pool 接口，进一步提升性能；也可以通过 `CC_CFG_USE_MALLOC` 关掉内存分配依赖，只使用 `init` 接口，适用于裸机等资源受限场景。
+
+## 任务对象与生命周期
+
+cc_task 的协程任务为 `cc_task_t` 对象，无论是无栈闭包任务，无栈函数指针任务，有栈协程任务（闭包，指针），还是 runner 并发任务组，所有的任务都是 `cc_task_t`；任务的所有上下文都保存在 `cc_task_t` 中，有栈协程的栈也在里面。
+
+任务创建有 `new` 和 `init` 2种接口，前者创建任务时1次分配任务需要的内存，任务结束后自动释放。后者使用调用者提供的内存创建任务，不依赖内存分配接口。
+
+外部可以 resume 任务，即推动任务运转，直到返回 `cc_tr_end`，任务生命周期结束，自动释放资源（ `init` 接口创建的任务不会自动释放）。一个任务可以 await 子任务，类似 JavaScript, C# 等高级语言中的 async/await，子任务结束后，父任务继续运行。
+
+任务支持可选的结束值，类似 promise/future 的语义。
+
+任务支持结构化取消 (abort) 和清理，`CC_THROW_ON` 可以抛出异常，跳转到 `CC_CATCH` 处运行清理逻辑；外部也可以通过 `cc_task_abort()` 取消任务，再次 resume 时，任务会运行 `CC_CATCH` 处的清理逻辑。
+
+## 闭包与函数指针
+
+无栈协程的痛点是栈变量无法跨协程恢复点使用，写协程时需要谨慎区分需要跨恢复点的状态变量和其他栈变量，手动进行上下文管理，代码繁杂而且容易出错。
+
+闭包的好处是自动上下文。所有的上下文变量，由编译器自动捕获和提升到闭包中，cc_task 再将闭包转移到堆内存上，这些变量就可以跨协程恢复点使用了，而且使用起来就像普通栈变量一样自然。以 `examples/echo.c` 中 echo 服务器发送数据为例：
+
+```c
+static cc_task_t *make_write(void *mem, int fd, const void *buf, size_t len)
+{
+    cc_size off = 0;
+    cc_task_t *task = cc_task_init(mem, 64, CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        while (off < len) {
+            cc_intptr n = (cc_intptr)send(fd, (const unsigned char *)buf + off, len - off, SEND_FLAGS);
+            if (n > 0) {
+                $(off) += (cc_size)n;
+                continue;
+            }
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                arm(fd, t, IO_WRITE);
+                CC_WAIT(t);
+                continue;
+            }
+            break;
+        }
+        CC_END(t, off == len);
+    });
+
+    if (task == NULL)
+        die("cc_task_init 64");
+    return task;
+}
+```
+
+`send` 系统调用发送数据，但是发送可能失败，也可能只发送了部分数据，协程要 wait，等下次 socket 就绪时继续；`fd`, `buf`, `len`, `off` 等变量记录了已经发送的数据的上下文状态，下次协程恢复时要从上层的位置继续。
+
+从这个例子可以看出闭包的方便之处，代码中不需要显式管理这些上下文状态，直接自然的使用就可以了。
+
+作为对照，使用普通函数指针和 `cc_tconv_init` 的等价实现如下：
+
+```c
+typedef struct
+{
+    const unsigned char *buf;
+    cc_size len;
+    cc_size off;
+    int fd;
+} write_conv_ctx;
+
+static cc_tr_e write_conv_body(cc_task_t *t, void *_, void *ctx)
+{
+    write_conv_ctx *c = (write_conv_ctx *)ctx;
+
+    CC_BEGIN(t);
+    while (c->off < c->len) {
+        cc_intptr n = (cc_intptr)send(c->fd, c->buf + c->off, c->len - c->off, SEND_FLAGS);
+        if (n > 0) {
+            c->off += (cc_size)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            arm(c->fd, t, IO_WRITE);
+            CC_WAIT(t);
+            continue;
+        }
+        break;
+    }
+    CC_END(t, c->off == c->len);
+}
+
+static cc_task_t *make_write_conv(void *mem, int fd, const void *buf, size_t len)
+{
+    write_conv_ctx ctx = { (const unsigned char *)buf, (cc_size)len, 0, fd };
+    cc_task_t *task = cc_tconv_init(mem, 64, write_conv_body, &ctx, sizeof(ctx));
+
+    if (task == NULL)
+        die("cc_tconv_init 64");
+    return task;
+}
+```
+
+可以看出，使用函数指针需要手动定义并维护每个 task 的上下文，而闭包就更加简洁自然。但在底层，这2个版本是完全等价的，闭包只是编译器提供的“语法糖”。
+
+## 本地续体
+
+本地续体 (local continuation, lc) 用于在无栈协程中保存程序恢复点。*set* 操作保存程序当前位置到 lc，*resume* 操作跳转到 lc 之前保存的位置继续运行。
+
+在 C 语言中，lc 一般可以通过 switch-case 跳转实现，例如 *protothreads*，*set* 通过宏 `__LINE__` 把当前行号保存在 lc 中，同时用当前行号设置一个 `case` 标签；*resume* 就是 `switch` 跳转，根据 lc 保存的值，跳转到对应的行号 `case` 处。这样就实现了一个协程保存当前位置（恢复点）并返回，下次调用时直接跳到恢复点继续运行。
+
+cc_task 的 lc 在 protothreads 的基础上做了进一步优化，通过 `__COUNTER__` 宏生成文件级递增标签，在每个函数中定义枚举常量作为起始值，每个协程的函数体中使用与起始值的相对差，生成 0, 1, 2, ... 的递增序列作为 `case` 标签。每个函数的 lc 都是从0开始的递增序列，编译器可以生成更紧密的跳转表和更高效的分支指令，同时 lc 的存储空间可以进一步压缩至 1 byte。
+
+cc_task 通过对本地续体的极致优化，进一步压榨了内存和运行开销。
+
+## 控制流转移
+
+cc_task 的控制流转移就是函数指针的尾调用。与 lc 保存恢复点组合，就实现了对称转移 (trans)，await，exec 等控制流。尾调用优化保证了协程在转移时，栈是平衡的，不会增加；await 可以有任意多级，不会爆栈，cc_task 会把控制流平坦化形成一条任务链。
+
+```
+[A] await [B]:
+[A] --(trans)--> [B]; [B] yield, ...; [B] end; [B] --(trans)--> [A]; [A] continue;
+```
+
+`cc_task_resume(cc_task_t **t)` 就是推动这条任务链的接口。调用者每次调用 `cc_task_resume` 推动任务链运转，直到最后一个任务结束，返回 `cc_tr_end`；参数 `t` 是一个二级指针，做输入时是要推动的任务，返回时会把任务链中的当前任务输出到 `t` 中，调用者下次继续推动 `t` 指向的新任务。
+
+如上图中，任务 A await B，`cc_task_resume(A)` 后，A 保存 lc，直接尾调用 B，B yield，`cc_task_resume(A)` 返回，此时参数 `t` 指向的任务已经更新为了 B；继续调用 `cc_task_resume(B)`，B 结束后会转移回 A，A 从保存的 lc 处继续运行。
+
+## 有栈协程
+
+无栈协程在闭包的帮助下，使用起来已经很接近有栈协程了；但是无栈协程的问题是，只能在协程顶层中返回和恢复，如果协程 A 调用了普通函数 B，想要在 B 中 yield 返回，那么就必须把 B 也改造为协程，然后写成 A await B 的形式；这也就是其他语言中经常提到的 async 传染性。
+
+有栈协程解决了这个问题，可以在函数调用的任意深度返回并恢复；但是代价是，每个协程都需要独立的栈，切换时需要保存和恢复很多 CPU 寄存器，存储空间和指令开销与无栈协程相比，都大了几个数量级。因此有栈协程适用于性能不敏感，或者快速适配遗留代码的场景。
+
+cc_task 的有栈协程使用与无栈协程统一的 `cc_task_t` 任务抽象，调用者使用时无需关心任务是有栈协程还是无栈协程。有栈协程和无栈协程也能无缝互相转移。
+
+## 并发任务组
+
+针对任务的并发，cc_task 没有实现调度器，而是通过 runner 提供了一个并发任务组，且 runner 自身也是一个可 await 的 `cc_task_t` 任务，与普通协程统一。
+
+resume 或 await runner，可以推动组内的任务轮流运转。也可以直接 resume 组内的某个任务，比如组内的某个任务等待外部事件，在事件到来时直接 resume 唤醒。runner 可以嵌套级联，即 runner 组内的任务可以是另一个 runner 任务组，形成一颗任务树。abort runner 会 abort 整棵树中的所有任务。
+
+runner 默认是 join-all 模式，即组内所有的任务全部结束后，runner 才结束自身。也支持 join-any 模式，即组内任意一个任务结束后 runner 都会返回 `cc_tr_any`，调用者此时可以查询结束任务的信息；直到最后一个任务结束后，继续推动 runner 自身结束，返回 `cc_tr_end`。
+
+## cc_list 侵入式链表
+
+cc_list 是一个侵入式双向链表实现。与经典的 Linux 内核 list_head 相比，cc_list 的指针直接指向链表的外层容器，遍历时无需再通过 `container_of` 反推容器；在头节点的处理上，cc_list 使用 *shadow container* 作为头节点，头节点只需要链表节点实体，不需要整个容器。
+
+```
+┌─────────────────────────────────────────────┐
+└►........... ┌─►┌─────────┐ ┌─►┌─────────┐   │
+  :  shadow : │  │container│ │  │container│   │
+  :         : │  │         │ │  │         │   │
+  :         : │  │         │ │  │         │   │
+  ├─────────┤ │  ├─────────┤ │  ├─────────┤   │
+  │   head  ├─┘  │   node  │─┘  │   node  │───┘
+  ├─────────┤    ├─────────┤    ├─────────┤
+  ...........    └─────────┘    └─────────┘
+```
+
 # 开源协议
 
 cc_task 采用 [Apache License 2.0](LICENSE)，允许商用、修改、闭源集成和静态链接。下游项目分发包含本库的产品时，应遵守协议并保留 [NOTICE](NOTICE) 中的版权与归属说明。
