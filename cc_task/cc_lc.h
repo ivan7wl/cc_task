@@ -15,12 +15,13 @@
 // lc is not source line number but an incrementing counter, starting from 0 for every function
 typedef __UINT16_TYPE__ cc_lc_t;
 
-// label marking abort and done
-#define CC_LC_ABORT                 ((cc_lc_t)0xFFFEu)
+// label marking abort, finally and done
+#define CC_LC_ABORT                 ((cc_lc_t)0xFFFDu)
+#define CC_LC_FINALLY               ((cc_lc_t)0xFFFEu)
 #define CC_LC_DONE                  ((cc_lc_t)0xFFFFu)
 
 // highest usable save point
-#define CC_LC_MAX                   ((cc_lc_t)0xFFFDu)
+#define CC_LC_MAX                   ((cc_lc_t)0xFFFCu)
 
 // reset before the first run, 0 is the entry case
 #define CC_LC_INIT(lc)              ((lc) = 0)

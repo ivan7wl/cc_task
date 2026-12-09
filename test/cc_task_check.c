@@ -452,6 +452,61 @@ static void test_abort_external(void)
 }
 
 //--------------------------------------------------------------------------------------------------------
+// shared finally cleanup runs after normal completion and after either kind of abort
+
+static int s_finally_caught;
+static int s_finally_cleaned;
+
+static cc_task_t *new_finally(int self_abort)
+{
+    probe_ctx c = { 0, 0 };
+
+    return cc_task_new(CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        $(c).step = 1;
+        CC_THROW_ON(t, self_abort);
+        CC_YIELD(t);
+        $(c).step = 2;
+        CC_CATCH(t):
+        $(c).step = 9;
+        s_finally_caught++;
+        CC_FINALLY(t):
+        s_finally_cleaned++;
+        s_probe = c;
+        CC_END(t, 0xA2);
+    });
+}
+
+static void test_finally(void)
+{
+    cc_task_t *t;
+
+    s_finally_caught = s_finally_cleaned = 0;
+
+    t = new_finally(0);
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(s_probe.step == 2); // normal CATCH dispatch skips the catch body
+    CHECK(s_finally_caught == 0 && s_finally_cleaned == 1);
+    CHECK(cc_task_ret() == 0xA2);
+
+    t = new_finally(0);
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    cc_task_abort(t);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(s_probe.step == 9);
+    CHECK(s_finally_caught == 1 && s_finally_cleaned == 2);
+    CHECK(cc_task_ret() == 0xA2);
+
+    t = new_finally(1);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(s_probe.step == 9);
+    CHECK(s_finally_caught == 2 && s_finally_cleaned == 3);
+    CHECK(cc_task_ret() == 0xA2);
+}
+
+//--------------------------------------------------------------------------------------------------------
 // an aborted child aborts the parent waiting for it
 
 static cc_task_t *g_abort_child;
@@ -781,6 +836,7 @@ int main(void)
     test_await_release();
     test_abort();
     test_abort_external();
+    test_finally();
     test_abort_await();
     test_abort_trans();
     test_abort_retained();

@@ -39,7 +39,7 @@
 
 //--------------------------------------------------------------------------------------------------------
 
-// throw an abort from inside a stackless task when condition is true, jump to CC_CATCH():
+// throw an abort from inside a stackless task when condition is true, jump to CC_CATCH() or CC_FINALLY():
 #define CC_THROW_ON(t, condition)   do if (CC_UNLIKELY(condition))                                  \
                                     {                                                               \
                                         cc_task_abort(t);                                           \
@@ -47,11 +47,27 @@
                                     } while (0)
 
 // catch an abort from cc_task_abort() and CC_THROW_ON()
+// normal completion skips CC_CATCH(), ends with end_value; jump to CC_FINALLY() if exists
 // usage: CC_CATCH(t): or CC_CATCH(t, end_value):
 // cc_task_abort(target) marks a suspended target; resume it to jump to CC_CATCH()
 // for self abort use CC_THROW_ON()
-#define CC_CATCH(t, ...)            CC_EXIT(t, ##__VA_ARGS__);                                      \
+#define CC_CATCH(t, ...)            do                                                              \
+                                    {                                                               \
+                                        if (CC_NARG(t, ##__VA_ARGS__) > 1)                          \
+                                        {                                                           \
+                                            CC_PORT_SET_TASK_RET((cc_uintptr)(                      \
+                                                CC_ARG_AT(1, ##__VA_ARGS__, 0)));                   \
+                                        }                                                           \
+                                        (t)->lc = CC_LC_FINALLY;                                    \
+                                        return cc_task_call((t), (t), (t)->ctx);                    \
+                                    } while (0);                                                    \
                                     case CC_LC_ABORT
+
+// run the following code on both normal completion and abort
+// usage: CC_FINALLY(t): place it after CC_CATCH() and before CC_END()
+#define CC_FINALLY(t)               CC_FALLTHROUGH; case CC_LC_DONE:                                \
+                                    if (CC_UNLIKELY((t)->lc == CC_LC_DONE)) break;                  \
+                                    CC_FALLTHROUGH; default
 
 //--------------------------------------------------------------------------------------------------------
 

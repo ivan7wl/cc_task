@@ -94,7 +94,7 @@ Same machine as above (Linux x86-64, Clang 16, `-O2` for both versions), `bench`
 * Task bodies can be C closures (clang blocks) or ordinary functions.
 * Async/await-style programming with yield, wait, transfer, and optional return values (promise/future).
 * Minimal memory overhead: a stackless task object occupies 32 bytes (LP64) or 20 bytes (ILP32), plus the captured variables.
-* Supports throw/catch-style exception handling and external abort.
+* Supports throw/catch/finally-style exception handling and external abort.
 * Minimal dependencies: no standard library headers are required, and library functions depend only on facilities such as malloc, which can be replaced or trimmed.
 
 # Supported Platforms
@@ -248,7 +248,7 @@ External code resumes a task to drive it until `cc_tr_end` is returned, at which
 
 Tasks support an optional completion value, with promise/future-like semantics.
 
-Tasks also support structured cancellation (abort) and cleanup. `CC_THROW_ON` raises an exception and jumps to `CC_CATCH` to run the cleanup logic; external code can likewise cancel a task with `cc_task_abort()`, and the next resume runs the cleanup logic at `CC_CATCH`.
+Tasks also support structured cancellation (abort) and cleanup. `CC_THROW_ON` raises an exception and jumps to `CC_CATCH`; `CC_FINALLY` provides shared cleanup for both normal completion and abort. External code can likewise cancel a task with `cc_task_abort()`, and the next resume runs the cleanup logic.
 
 ## Closures and Function Pointers
 

@@ -51,7 +51,7 @@ typedef struct _cc_task_t
 | Field | Purpose |
 |---|---|
 | `next` | Continuation resumed when this task ends. The chain ends if there is no continuation. |
-| `lc` | Resume point. `0` is the entry, `CC_LC_DONE` (`0xFFFF`) means ended, and `CC_LC_ABORT` (`0xFFFE`) means abort requested. |
+| `lc` | Resume point. `0` is the entry, `CC_LC_ABORT` (`0xFFFD`) means abort requested, `CC_LC_FINALLY` (`0xFFFE`) is the internal normal-to-finally dispatch state, and `CC_LC_DONE` (`0xFFFF`) means ended. |
 | `ctx_size` | Size of `ctx` in bytes, up to 65535: captured-variable storage or a conventional task's explicit context size. |
 | `flags` | `cc_tf_abort`: abort requested. `cc_tf_retain`: caller-provided memory, not freed on completion. `cc_tf_stackful`: stackful task marker |
 | `fn` | Reserved for the block invoke slot; callers must not write it directly. |
@@ -64,7 +64,7 @@ The resume-point type for stackless tasks. Like *protothreads*, it implements lo
 
 Protothreads store source line numbers in lc. Their main problem is that these values are **not consecutive** and may be widely dispersed, making compiler optimization more difficult. They are also constrained by source location: line numbers above 65535 do not fit in a 16-bit container.
 
-`cc_lc_t` instead uses consecutive `__COUNTER__` values. Each function has its own starting point, and lc stores the offset from that point. Thus every function numbers its cases independently from `0` (the entry), and each case label is one greater than the previous one, regardless of its location in the file. In 16 bits, `0xFFFE` (`CC_LC_ABORT`) and `0xFFFF` (`CC_LC_DONE`) are reserved, leaving values through `0xFFFD`; overflow is checked at compile time. In practice, a function rarely has more than 255 coroutine states, so the lc container could even be reduced to 8 bits.
+`cc_lc_t` instead uses consecutive `__COUNTER__` values. Each function has its own starting point, and lc stores the offset from that point. Thus every function numbers its cases independently from `0` (the entry), and each case label is one greater than the previous one, regardless of its location in the file. In 16 bits, `0xFFFD` (`CC_LC_ABORT`), `0xFFFE` (`CC_LC_FINALLY`), and `0xFFFF` (`CC_LC_DONE`) are reserved, leaving values through `0xFFFC`; overflow is checked at compile time. In practice, a function rarely has more than 255 coroutine states, so the lc container could even be reduced to 8 bits.
 
 ### `cc_port_task_slot_t`
 
@@ -191,11 +191,11 @@ The return value is the run's `cc_tr_e` state. `cc_tr_end` means the chain has e
 void cc_task_abort(cc_task_t *t);
 ```
 
-Marks a suspended, unfinished task so that its next `cc_task_resume()` jumps to the cleanup path at `CC_CATCH():`. It has no effect on an ended task (`lc` is done). If the body has no `CC_CATCH():`, the task simply ends.
+Marks a suspended, unfinished task so that its next `cc_task_resume()` jumps to `CC_CATCH():` when present, or directly to `CC_FINALLY():` otherwise. It has no effect on an ended task (`lc` is done). If the body has neither handler, the task simply ends.
 
 Stackless tasks should abort themselves with `CC_THROW_ON()`, not by calling `cc_task_abort()` from within a running body.
 
-Stackful tasks have no `CC_CATCH():`. After a suspended stackful task is marked, its suspension point `cc_tstack_yield()`, `cc_tstack_wait()`, or `cc_tstack_trans()` returns `CC_FALSE` on the next resume. The body can then detect the abort and clean up, for example with `goto cleanup;`. A stackful task can abort itself without `cc_task_abort()` by jumping directly to cleanup and returning `cc_tr_end`.
+Stackful tasks have no `CC_CATCH():` or `CC_FINALLY():`. After a suspended stackful task is marked, its suspension point `cc_tstack_yield()`, `cc_tstack_wait()`, or `cc_tstack_trans()` returns `CC_FALSE` on the next resume. The body can then detect the abort and clean up, for example with `goto cleanup;`. A stackful task can abort itself without `cc_task_abort()` by jumping directly to cleanup and returning `cc_tr_end`.
 
 ### `cc_task_ret`
 
@@ -277,7 +277,7 @@ CC_EXIT(t);
 CC_EXIT(t, value);
 ```
 
-Ends immediately from anywhere in the task body. Completion values follow the same rules as `CC_END`.
+Ends immediately from anywhere in the task body. Completion values follow the same rules as `CC_END`. It does not enter `CC_FINALLY`.
 
 ### `CC_YIELD`
 
@@ -359,7 +359,7 @@ CC_AWAIT(t, cc_task_new(CC_TASK(t)
 CC_THROW_ON(t, cond);
 ```
 
-Throws an "exception": when `cond` is true, the current stackless task aborts itself and jumps to `CC_CATCH():`. Without `CC_CATCH():`, it simply ends. See `cc_task_abort()`.
+Throws an "exception": when `cond` is true, the current stackless task aborts itself and jumps to `CC_CATCH():` when present, or to `CC_FINALLY():` otherwise. Without either handler, it simply ends. See `cc_task_abort()`.
 
 ### `CC_CATCH`
 
@@ -368,16 +368,30 @@ CC_CATCH(t):
 CC_CATCH(t, value):
 ```
 
-Catches an "exception". Place it before `CC_END`, and do not omit the colon.
+Catches an "exception". Place it before the optional `CC_FINALLY` and `CC_END`, and do not omit the colon.
 
-Reaching this point through normal control flow ends the task; the optional `value` is then the normal completion value. Code after `CC_CATCH():` handles abort. See `cc_task_abort()`.
+Without `CC_FINALLY`, reaching this point through normal control flow ends the task; the optional `value` is then the normal completion value. With `CC_FINALLY`, normal control flow skips the abort-only code and enters `CC_FINALLY` before ending. Code after `CC_CATCH():` and before `CC_FINALLY():` handles abort. See `cc_task_abort()`.
+
+### `CC_FINALLY`
+
+```c
+CC_FINALLY(t):
+```
+
+Runs the following code for both normal completion and abort. Place it after the optional `CC_CATCH` and before `CC_END`, and do not omit the colon.
+
+When both handlers are present, abort runs `CC_CATCH` first and then falls through to `CC_FINALLY`; normal completion skips the CATCH body and runs only `CC_FINALLY`. Without `CC_CATCH`, both normal completion and abort enter `CC_FINALLY` directly. A task body can have at most one `CC_FINALLY`.
+
+Cleanup code must not suspend or transfer again. `CC_EXIT` and direct `return` bypass `CC_FINALLY`; use the normal control flow through `CC_END` when shared cleanup is required.
 
 ```c
     CC_BEGIN(t);
     CC_YIELD_UNTIL(t, uart_tx_done()); // yield while hardware busy
-CC_CATCH(t, uart_tx_nbytes()):         // transfer done, end with tx bytes
-    uart_tx_cancel();                  // someone abort transfer
-    CC_END(t, (cc_uintptr)-1);         // return aborted to caller
+CC_CATCH(t):
+    uart_tx_cancel();                  // abort-only cleanup
+CC_FINALLY(t):
+    uart_tx_release();                 // normal and abort cleanup
+    CC_END(t, result);                 // completion value for either path
 ```
 
 ## Conventional Tasks

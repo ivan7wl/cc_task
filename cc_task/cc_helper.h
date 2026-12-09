@@ -35,14 +35,25 @@
 #define CC_NAKED                    __attribute__((naked))
 #define CC_WEAK                     __attribute__((weak))
 #define CC_MAYBE_UNUSED             __attribute__((unused))
+
 #ifndef __has_attribute
 #define __has_attribute(x)          0
 #endif
+
 #if __has_attribute(musttail)
 #define CC_MUSTTAIL                 __attribute__((musttail))
 #else
 #define CC_MUSTTAIL
 #endif
+
+#if __has_attribute(fallthrough)
+#define CC_FALLTHROUGH              __attribute__((fallthrough))
+#elif defined(__GNUC__) && __GNUC__ >= 7
+#define CC_FALLTHROUGH              __attribute__((fallthrough))
+#else
+#define CC_FALLTHROUGH
+#endif
+
 #define CC_INLINE                   static inline
 #define CC_NULLABLE                 /* marks a pointer parameter that may be NULL */
 #define CC_OUT                      /* marks a output pointer parameter */

@@ -94,7 +94,7 @@ A: B end, code = 12
 * 任务体可以是 C 语言闭包（clang blocks），也可以是普通函数
 * async/await 调用风格，支持 yield、wait、transfer，以及可选的返回值（promise/future）
 * 内存开销极小，无栈协程对象为 32 字节（LP64）/ 20 字节（ILP32），再加上实际捕获变量的大小
-* 支持类似 throw/catch 的异常处理，以及外部 abort
+* 支持类似 throw/catch/finally 的异常处理，以及外部 abort
 * 依赖极少，不包含标准库头文件；库函数只依赖 malloc 等，可替换或裁剪
 
 # 支持平台
@@ -248,7 +248,7 @@ cc_task 的协程任务为 `cc_task_t` 对象，无论是无栈闭包任务，�
 
 任务支持可选的结束值，类似 promise/future 的语义。
 
-任务支持结构化取消 (abort) 和清理，`CC_THROW_ON` 可以抛出异常，跳转到 `CC_CATCH` 处运行清理逻辑；外部也可以通过 `cc_task_abort()` 取消任务，再次 resume 时，任务会运行 `CC_CATCH` 处的清理逻辑。
+任务支持结构化取消 (abort) 和清理，`CC_THROW_ON` 可以抛出异常并跳转到 `CC_CATCH`，`CC_FINALLY` 则提供正常完成和 abort 都会执行的公共清理；外部也可以通过 `cc_task_abort()` 取消任务，再次 resume 时运行对应的清理逻辑。
 
 ## 闭包与函数指针
 

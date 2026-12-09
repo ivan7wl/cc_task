@@ -51,7 +51,7 @@ typedef struct _cc_task_t
 | 字段 | 作用 |
 |---|---|
 | `next` | 后继任务。本任务结束时恢复它；没有后继时任务链结束 |
-| `lc` | 恢复点。`0` 是入口，`CC_LC_DONE`（`0xFFFF`）表示已结束，`CC_LC_ABORT`（`0xFFFE`）表示已请求 abort |
+| `lc` | 恢复点。`0` 是入口，`CC_LC_ABORT`（`0xFFFD`）表示已请求 abort，`CC_LC_FINALLY`（`0xFFFE`）是正常流程转入 finally 的内部状态，`CC_LC_DONE`（`0xFFFF`）表示已结束。 |
 | `ctx_size` | `ctx` 大小，单位字节，最大 65535。捕获变量或传统任务中指定的 `ctx` 上下文大小。 |
 | `flags` | `cc_tf_abort`：已请求 abort。`cc_tf_retain`：调用方提供的内存，结束时不释放。`cc_tf_stackful`：有栈任务标记 |
 | `fn` | 保留给 block 的 invoke 槽，调用方不要直接写入 |
@@ -64,7 +64,7 @@ typedef struct _cc_task_t
 
 protothread 的 lc 保存的是行号。它的主要问题是**不连续**，各个 case 标签的值可能非常离散，导致编译器不好做优化；此外还受源码位置限制，行号超过 65535 就放不进 16 位容器。
 
-`cc_lc_t` 的创新点是用连续递增的 `__COUNTER__` 做编号，每个函数都有自己的起点，lc 保存当前位置到函数起点的偏移。因此每个函数都是从 `0`（入口）单独递增编号，每个 case 标签的值是上一个的值+1，跟它在文件里的位置无关。16 位里 `0xFFFE`（`CC_LC_ABORT`）和 `0xFFFF`（`CC_LC_DONE`）留作结束和 abort，可用编号到 `0xFFFD`，编译期会检查有没有超。实际上，一个函数内部的协程状态基本不会超过255，因此 lc 容器甚至可以压缩到 8 位大小。
+`cc_lc_t` 的创新点是用连续递增的 `__COUNTER__` 做编号，每个函数都有自己的起点，lc 保存当前位置到函数起点的偏移。因此每个函数都是从 `0`（入口）单独递增编号，每个 case 标签的值是上一个的值+1，跟它在文件里的位置无关。16 位里 `0xFFFD`（`CC_LC_ABORT`）、`0xFFFE`（`CC_LC_FINALLY`）和 `0xFFFF`（`CC_LC_DONE`）保留给 abort、finally 分派和结束，可用编号到 `0xFFFC`，编译期会检查有没有超。实际上，一个函数内部的协程状态基本不会超过255，因此 lc 容器甚至可以压缩到 8 位大小。
 
 ### `cc_port_task_slot_t`
 
@@ -191,11 +191,11 @@ cc_tr_e cc_task_resume(cc_task_t **t);
 void cc_task_abort(cc_task_t *t);
 ```
 
-标记一个尚未结束的挂起任务，让它在下次 `cc_task_resume()` 时跳转到 `CC_CATCH():` 标签处指定的清理路径。已结束的任务（`lc` 已是完成状态）不做任何事。任务体没有 `CC_CATCH():` 时，任务直接结束。
+标记一个尚未结束的挂起任务，让它在下次 `cc_task_resume()` 时跳转到 `CC_CATCH():`；没有 `CC_CATCH():` 时跳转到 `CC_FINALLY():`。已结束的任务（`lc` 已是完成状态）不做任何事。两个标签都没有时，任务直接结束。
 
 无栈任务要中止自己，用 `CC_THROW_ON()`，不要在正在运行的任务体里调用 `cc_task_abort()`。
 
-有栈任务没有 `CC_CATCH():`，`cc_task_abort()` 标记一个挂起任务后，下次恢复时，挂起点 `cc_tstack_yield()`、`cc_tstack_wait()`、`cc_tstack_trans()` 返回 `CC_FALSE`；任务体由此可以判断该任务已被abort，并做对应的清理，比如 `goto cleanup;`。有栈任务要中止自己，不需要调用 `cc_task_abort()`，直接 `goto` 运行清理代码并返回 `cc_tr_end` 就行了。
+有栈任务没有 `CC_CATCH():` 和 `CC_FINALLY():`，`cc_task_abort()` 标记一个挂起任务后，下次恢复时，挂起点 `cc_tstack_yield()`、`cc_tstack_wait()`、`cc_tstack_trans()` 返回 `CC_FALSE`；任务体由此可以判断该任务已被abort，并做对应的清理，比如 `goto cleanup;`。有栈任务要中止自己，不需要调用 `cc_task_abort()`，直接 `goto` 运行清理代码并返回 `cc_tr_end` 就行了。
 
 ### `cc_task_ret`
 
@@ -277,7 +277,7 @@ CC_EXIT(t);
 CC_EXIT(t, value);
 ```
 
-立刻结束，可以在任务体代码块中间任意位置使用，结束值的规则和 `CC_END` 相同。
+立刻结束，可以在任务体代码块中间任意位置使用，结束值的规则和 `CC_END` 相同。它不会进入 `CC_FINALLY`。
 
 ### `CC_YIELD`
 
@@ -359,7 +359,7 @@ CC_AWAIT(t, cc_task_new(CC_TASK(t)
 CC_THROW_ON(t, cond);
 ```
 
-抛出”异常“：`cond` 为真时，当前无栈任务中止自己，跳到 `CC_CATCH():`。没有 `CC_CATCH():` 就直接结束。参见 `cc_task_abort()`。
+抛出”异常“：`cond` 为真时，当前无栈任务中止自己，跳到 `CC_CATCH():`；没有 `CC_CATCH():` 时跳到 `CC_FINALLY():`。两个标签都没有就直接结束。参见 `cc_task_abort()`。
 
 ### `CC_CATCH`
 
@@ -368,16 +368,30 @@ CC_CATCH(t):
 CC_CATCH(t, value):
 ```
 
-承接”异常“：写在 `CC_END` 前面。注意冒号不能省掉。
+承接”异常“：写在可选的 `CC_FINALLY` 和 `CC_END` 前面。注意冒号不能省掉。
 
-正常流程跑到这里就结束，可选参数 `value` 是正常结束的任务结束值。`CC_CATCH():` 后面的代码是 abort 处理流程。参见 `cc_task_abort()`。
+没有 `CC_FINALLY` 时，正常流程跑到这里就结束，可选参数 `value` 是正常结束值；有 `CC_FINALLY` 时，正常流程跳过 abort 专属代码，先进入 `CC_FINALLY` 再结束。`CC_CATCH():` 到 `CC_FINALLY():` 之间的代码是 abort 处理流程。参见 `cc_task_abort()`。
+
+### `CC_FINALLY`
+
+```c
+CC_FINALLY(t):
+```
+
+正常完成和 abort 都执行后面的代码。写在可选的 `CC_CATCH` 后面、`CC_END` 前面，注意冒号不能省掉。
+
+同时有两个标签时，abort 先执行 `CC_CATCH`，再自然落入 `CC_FINALLY`；正常完成跳过 CATCH 代码，只执行 `CC_FINALLY`。没有 `CC_CATCH` 时，正常完成和 abort 都直接进入 `CC_FINALLY`。一个任务体最多写一个 `CC_FINALLY`。
+
+清理代码不能再次挂起或迁移。`CC_EXIT` 和直接 `return` 不会进入 `CC_FINALLY`，需要公共清理时必须通过正常控制流走到 `CC_END`。
 
 ```c
     CC_BEGIN(t);
-    CC_YIELD_UNTIL(t, uart_tx_done()); // yield while hardware busy
-CC_CATCH(t, uart_tx_nbytes()):         // transfer done, end with tx bytes
-    uart_tx_cancel();                  // someone abort transfer
-    CC_END(t, (cc_uintptr)-1);         // return aborted to caller
+    CC_YIELD_UNTIL(t, uart_tx_done()); // 等待硬件发送完成
+CC_CATCH(t):
+    uart_tx_cancel();                  // 仅 abort 执行的清理
+CC_FINALLY(t):
+    uart_tx_release();                 // 正常和 abort 都执行的清理
+    CC_END(t, result);                 // 两种路径共用的结束值
 ```
 
 ## 传统任务
