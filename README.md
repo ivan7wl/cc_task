@@ -92,7 +92,7 @@ Same machine as above (Linux x86-64, Clang 16, `-O2` for both versions), `bench`
 
 * Supports both stackless and stackful coroutines.
 * Task bodies can be C closures (clang blocks) or ordinary functions.
-* Async/await-style programming with yield, wait, transfer, and optional return values (promise/future).
+* Async/await-style programming with yield, wait, transfer, task return values, and single-shot futures that support multiple waiters.
 * Minimal memory overhead: a stackless task object occupies 32 bytes (LP64) or 20 bytes (ILP32), plus the captured variables.
 * Supports throw/catch/finally-style exception handling and external abort.
 * Minimal dependencies: no standard library headers are required, and library functions depend only on facilities such as malloc, which can be replaced or trimmed.
@@ -125,7 +125,8 @@ Clang is recommended because it supports blocks (`-fblocks`).
 ```shell
 clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
     -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
-    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c cc_task/cc_port.c
+    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
+    cc_task/cc_future.c cc_task/cc_port.c
 ```
 
 With GCC or another compiler, use `-DCC_CFG_TASK_BLOCK=0` to disable closures, or modify `cc_config.h`.
@@ -133,7 +134,8 @@ With GCC or another compiler, use `-DCC_CFG_TASK_BLOCK=0` to disable closures, o
 ```shell
 gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -Icc_task -Wuninitialized -Werror=uninitialized \
     -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
-    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c cc_task/cc_port.c
+    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
+    cc_task/cc_future.c cc_task/cc_port.c
 ```
 
 See [***Platform Porting and Feature Trimming***](REFERENCE.md#platform-porting-and-feature-trimming) for details.
@@ -184,6 +186,34 @@ The `t` parameter is a pointer-to-pointer used for both input and output. Tasks 
 The third argument of `CC_AWAIT(t, child[, var])` is optional. When `child` ends, its completion value is assigned to `var`.
 
 `cc_task_ret()` returns the most recently completed task's value on the current thread (thread-local).
+
+## Future
+
+`cc_future_t` is an awaitable single-shot completion object that represents an asynchronous result completed later. The consumer side lets multiple tasks wait asynchronously, and the producer side supports resolve/abort.
+
+Stackless tasks wait with `CC_FUTURE_AWAIT()`; stackful tasks use `cc_tstack_await()`. A stackless task must provide a `cc_waiter_t`, usually kept in the task context.
+
+```c
+static cc_future_t s_future; // pending; the waiter list is initialized on first use
+
+cc_task_t *future_demo(void)
+{
+    cc_waiter_t waiter = { 0 };
+    return cc_task_new(CC_TASK(t)
+    {
+        cc_uintptr value = 0; // used only after await returns, no need to survive a resume point
+        CC_BEGIN(t);
+        CC_FUTURE_AWAIT(t, &s_future, &$(waiter), value);
+        CC_END(t, value);
+    });
+}
+```
+
+The fourth argument of `CC_FUTURE_AWAIT()` is optional and receives the future's value.
+
+`cc_future_resolve()/cc_future_abort()` resume all waiting tasks synchronously. A future that is done or aborted can be reset with `cc_future_reset()` and reused.
+
+Futures provide no locking or cross-thread scheduling. Use them within the same cooperative execution context; waking from another thread or an interrupt requires synchronization provided by the caller.
 
 ## Task Concurrency
 
@@ -236,7 +266,7 @@ The main interface consists of just a few calls such as `new/init` and `resume`,
 
 Through the uniform `cc_task_t` object interface, cc_task implements stackless closure coroutines, stackless function-pointer coroutines, stackful coroutines, and concurrent task groups (`cc_runner`). Users drive all of them with the same `resume` or `await` calls.
 
-Features such as stackful coroutines and concurrent task groups are independent modules that can be composed and trimmed away when unused. Platform-dependent interfaces can likewise be overridden or trimmed. For example, the `new` task-creation interfaces depend on `malloc/free`; they can be overridden with a custom task pool for even better performance, or `CC_CFG_USE_MALLOC` can remove the allocation dependency entirely so that only the `init` interfaces remain, which suits bare metal and other resource-constrained targets.
+Features such as stackful coroutines, futures, and concurrent task groups are independent modules that can be composed and trimmed away when unused. Platform-dependent interfaces can likewise be overridden or trimmed. For example, the `new` task-creation interfaces depend on `malloc/free`; they can be overridden with a custom task pool for even better performance, or `CC_CFG_USE_MALLOC` can remove the allocation dependency entirely so that only the `init` interfaces remain, which suits bare metal and other resource-constrained targets.
 
 ## Task Objects and Lifecycle
 

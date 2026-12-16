@@ -92,7 +92,7 @@ A: B end, code = 12
 
 * 支持无栈协程和有栈协程
 * 任务体可以是 C 语言闭包（clang blocks），也可以是普通函数
-* async/await 调用风格，支持 yield、wait、transfer，以及可选的返回值（promise/future）
+* async/await 调用风格，支持 yield、wait、transfer、任务返回值，以及可多等待者的单次完成 future
 * 内存开销极小，无栈协程对象为 32 字节（LP64）/ 20 字节（ILP32），再加上实际捕获变量的大小
 * 支持类似 throw/catch/finally 的异常处理，以及外部 abort
 * 依赖极少，不包含标准库头文件；库函数只依赖 malloc 等，可替换或裁剪
@@ -125,7 +125,8 @@ A: B end, code = 12
 ```shell
 clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
     -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
-    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c cc_task/cc_port.c
+    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
+    cc_task/cc_future.c cc_task/cc_port.c
 ```
 
 如果使用 gcc 等其他编译器，需要用 `-DCC_CFG_TASK_BLOCK=0` 关闭闭包，或修改 `cc_config.h`。
@@ -133,7 +134,8 @@ clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
 ```shell
 gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -Icc_task -Wuninitialized -Werror=uninitialized \
     -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
-    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c cc_task/cc_port.c
+    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
+    cc_task/cc_future.c cc_task/cc_port.c
 ```
 
 更多说明见[***平台适配和裁剪***](REFERENCE.zh-CN.md#%E5%B9%B3%E5%8F%B0%E9%80%82%E9%85%8D%E5%92%8C%E8%A3%81%E5%89%AA)。
@@ -184,6 +186,34 @@ CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t);
 `CC_AWAIT(t, child[, var])` 的第 3 个参数可选。子任务 `child` 结束后，它的返回值会写入 `var`。
 
 `cc_task_ret()` 返回当前线程（thread local）上最近结束的任务的返回值。
+
+## Future
+
+`cc_future_t` 是可 await 的单次完成对象，表示一个在未来完成的异步结果。消费端支持多个任务异步等待，生产端支持 resolve/abort。
+
+无栈任务通过 `CC_FUTURE_AWAIT()` 等待，有栈任务使用 `cc_tstack_await()`。无栈任务需要指定 `cc_waiter_t`，一般将 waiter 放在任务上下文中。
+
+```c
+static cc_future_t s_future; // pending，等待链首次使用时自动初始化
+
+cc_task_t *future_demo(void)
+{
+    cc_waiter_t waiter = { 0 };
+    return cc_task_new(CC_TASK(t)
+    {
+        cc_uintptr value = 0; // 栈变量只在 await 返回后使用，无需跨恢复点保存
+        CC_BEGIN(t);
+        CC_FUTURE_AWAIT(t, &s_future, &$(waiter), value);
+        CC_END(t, value);
+    });
+}
+```
+
+`CC_FUTURE_AWAIT()` 的第 4 个参数可选，用于接收 future 的值。
+
+`cc_future_resolve()/cc_future_abort()` 会同步恢复所有等待任务。已完成或已 abort 的 future 用 `cc_future_reset()` 复位后可重新使用。
+
+future 不提供锁或跨线程调度。请在同一个协作式执行上下文中使用；跨线程或中断唤醒需要由上层完成同步。
 
 ## 任务并发
 
@@ -236,7 +266,7 @@ cc_task 的主要接口只有 `new/init` , `resume` 等几个，核心代码只�
 
 cc_task 通过统一的 `cc_task_t` 对象接口，实现了无栈闭包协程，无栈函数指针协程，有栈协程，并发协程组（`cc_runner`）。使用者通过统一的 `resume` 或 `await` 调用即可。
 
-cc_task 的有栈协程，并发协程组等功能都是独立的模块，可以组合使用，不用时可以裁剪。平台依赖接口也可以覆写或裁剪。比如创建协程的 `new` 接口依赖 `malloc/free`，可以覆写为自己实现的 task pool 接口，进一步提升性能；也可以通过 `CC_CFG_USE_MALLOC` 关掉内存分配依赖，只使用 `init` 接口，适用于裸机等资源受限场景。
+cc_task 的有栈协程、future、并发协程组等功能都是独立的模块，可以组合使用，不用时可以裁剪。平台依赖接口也可以覆写或裁剪。比如创建协程的 `new` 接口依赖 `malloc/free`，可以覆写为自己实现的 task pool 接口，进一步提升性能；也可以通过 `CC_CFG_USE_MALLOC` 关掉内存分配依赖，只使用 `init` 接口，适用于裸机等资源受限场景。
 
 ## 任务对象与生命周期
 

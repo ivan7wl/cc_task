@@ -10,6 +10,7 @@
 // 0.1.0: initial version
 // 0.2.0: add cc_runner
 // 0.3.0: cc_runner improve, support join-any
+// 0.4.0: add cc_future
 //
 // cc_task: symmetric coroutines
 // cc_task.h: tasks + closure (block) bodies

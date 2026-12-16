@@ -2,7 +2,7 @@
 
 [English](REFERENCE.md) | **简体中文**
 
-cc_task 的完整 API 参考：数据结构、主要接口、控制原语、传统任务与有栈任务、任务并发，以及平台适配和裁剪。概览、示例、编译配置和注意事项见 [README](README.zh-CN.md)。
+cc_task 的完整 API 参考：数据结构、主要接口、控制原语、future、传统任务与有栈任务、任务并发，以及平台适配和裁剪。概览、示例、编译配置和注意事项见 [README](README.zh-CN.md)。
 
 ## 数据结构
 
@@ -88,6 +88,12 @@ CC_PORT_THREAD_LOCAL cc_port_task_slot_t cc_port_task_slot_default;
 |---|---|
 | `current` | 最后一次调用的任务，包括可能已自动释放的最终结束任务；若已自动释放则不能解引用 |
 | `ret` | `CC_END(t, value)`、`CC_EXIT(t, value)`、`cc_tstack_exit(value)` 中指定的可选的任务返回值。通过 `cc_task_ret()` 获取；注意该值有时效性，每次有任务结束时会被覆盖 |
+
+### `cc_future_t` / `cc_waiter_t`
+
+`cc_future_t` 是单次完成对象，任务 await future 时，通过 `cc_waiter_t` 关联到 future，待 future resolve/abort 时恢复。多个任务可以 await 同一个 future。
+
+future 和 waiter 可以静态定义，定义时需用 `{ 0 }` 初始化。future 和已链接 waiter 的存储必须保持有效，直到 resolve/abort 自动摘链，或调用方显式 `cc_future_unlink()`。
 
 ## 主要接口
 
@@ -394,6 +400,91 @@ CC_FINALLY(t):
     CC_END(t, result);                 // 两种路径共用的结束值
 ```
 
+## Future
+
+future 用于等待一次异步操作完成，并允许多个任务等待同一个结果。接口在 `CC_CFG_FUTURE=1` 时可用，不依赖 `CC_CFG_USE_MALLOC`。`#include "cc_task.h"` 会包含相关声明。
+
+### `cc_future_resolve`
+
+```c
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
+```
+
+把 `pending` 的 future 置为 `done`，保存 `value`，然后按等待顺序同步恢复所有 waiter 任务。首次完成返回 `CC_TRUE`；future 已经是 `done` 或 `aborted` 时返回 `CC_FALSE`，状态和原值不变。
+
+### `cc_future_abort`
+
+```c
+cc_bool cc_future_abort(cc_future_t *future);
+```
+
+把 `pending` 的 future 置为 `aborted`，摘除并同步恢复所有 waiter 任务，让这些任务进入 abort 流程。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。
+
+### `cc_future_reset`
+
+```c
+cc_bool cc_future_reset(cc_future_t *future);
+```
+
+把已经 `done` 或 `aborted` 的 future 复位成 `pending`，同时清空结果，以便下一轮操作重新等待它。复位成功返回 `CC_TRUE`；future 还是 `pending` 时返回 `CC_FALSE`，不做任何修改，正在等待它的任务不受影响。
+
+### `cc_future_ready` / `cc_future_aborted` / `cc_future_value`
+
+```c
+cc_bool     cc_future_ready(const cc_future_t *future);
+cc_bool     cc_future_aborted(const cc_future_t *future);
+cc_uintptr  cc_future_value(const cc_future_t *future);
+```
+
+- `cc_future_ready()`：`done` 或 `aborted` 都返回 `CC_TRUE`，`pending` 返回 `CC_FALSE`。
+- `cc_future_aborted()`：仅 `aborted` 返回 `CC_TRUE`。
+- `cc_future_value()`：返回 resolve 保存的结果。
+
+### `CC_FUTURE_AWAIT`
+
+```c
+CC_FUTURE_AWAIT(t, future, waiter);
+CC_FUTURE_AWAIT(t, future, waiter, var);
+```
+
+无栈任务等待 `future`。`waiter` 是这个任务独占的 `cc_waiter_t *`，通常指向任务捕获区或 `ctx` 中的对象。`var` 可选，是接收 `cc_uintptr` 结果的可写变量。
+
+执行规则：
+
+- future 为 `done`：不挂起，继续运行；指定 `var` 时写入结果。
+- future 为 `pending`：把当前任务加入等待链并执行 `CC_WAIT(t)`，返回 `cc_tr_wait`。
+- future 为 `aborted`：任务进入 abort 流程。
+- 等待期间 future resolve：恢复当前任务，正常继续并读取同一个结果。
+- 等待期间 future abort：恢复当前任务并传播 abort。
+
+正常 resolve/abort 唤醒时会自动摘除 waiter。如果任务可能在等待期间被外部 `cc_task_abort()`，无栈任务必须在 `CC_CATCH` 或 `CC_FINALLY` 中显式摘链，避免 future 留下指向已结束任务上下文的节点：
+
+```c
+cc_waiter_t waiter = { 0 };
+cc_task_t *task = cc_task_new(CC_TASK(t)
+{
+    CC_BEGIN(t);
+    CC_FUTURE_AWAIT(t, &s_future, &$(waiter));
+CC_CATCH(t):
+    cc_future_unlink(&$(waiter)); // 等待期间被外部 abort 时摘链
+CC_FINALLY(t):
+    CC_END(t);
+});
+```
+
+### `cc_future_link` / `cc_future_unlink`
+
+```c
+cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter);
+void    cc_future_unlink(cc_waiter_t *waiter);
+```
+
+`cc_future_link()` 通常由 `CC_FUTURE_AWAIT()` 或有栈 await 内部调用，把 `cc_task_current()` 加入等待链。future 仍为 `pending` 时链接成功并返回 `CC_TRUE`，否则返回 `CC_FALSE`。
+
+`cc_future_unlink()` 从所属 future 摘除 waiter 并清空其任务指针；waiter 原本没有链接时不做任何事。因此可以在公共清理路径中重复调用。
+
+future 不提供锁或跨线程调度。同一 future 的链接、完成和摘链应在同一个协作式执行上下文中进行；跨线程或中断场景需要上层同步。
+
 ## 传统任务
 
 传统任务用普通函数做任务体，适用更广，编译时不需要 clang `-fblocks`。跨恢复点的状态放在 `ctx` 里，用 `CC_CTX(t, type)` 访问。控制原语和闭包任务相同。接口在 `CC_CFG_TASK_CONV=1` 时声明，`cc_tconv_new()` 还要求 `CC_CFG_USE_MALLOC=1`。
@@ -471,7 +562,7 @@ cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
 
 接口在 `CC_CFG_TASK_STACKFUL=1` 时声明。闭包那一组还要 `CC_CFG_TASK_BLOCK=1`。`cc_tstack_new()` 和 `cc_tstack_conv_new()` 还要 `CC_CFG_USE_MALLOC=1`。`CC_CFG_TASK_STACKFUL=0` 时仍保留 `cc_tstack_is_stackful()`，它始终返回 `CC_FALSE`。支持的架构见[***支持平台***](README.zh-CN.md#%E6%94%AF%E6%8C%81%E5%B9%B3%E5%8F%B0)。
 
-挂起接口返回 `CC_FALSE` 表示这个任务已被 abort。这时清理资源并返回 `cc_tr_end`，不要再次挂起。有栈任务要中止自己，直接走清理并返回 `cc_tr_end`，见 `cc_task_abort()`。
+挂起接口返回 `CC_FALSE` 表示这个任务已被 abort。这时清理资源并返回 `cc_tr_end`，不要再次挂起。有栈任务要中止自己，直接走清理并返回 `cc_tr_end`，见 `cc_task_abort()`。等待子任务或 future 时使用 `cc_tstack_await()`，不要在有栈任务体中使用无栈的 `CC_AWAIT()` / `CC_FUTURE_AWAIT()`。
 
 有栈协程可以在任意深度的嵌套调用函数里挂起，没有无栈协程 async/await 传染的问题。下面这个例子等价于[***示例***](README.zh-CN.md#%E7%A4%BA%E4%BE%8B)章节，但是 `func_b` 是普通函数也可以挂起，不必做成子协程。
 
@@ -665,6 +756,35 @@ cc_bool cc_tstack_trans(cc_task_t *next);
 
 正常恢复返回 `CC_TRUE`。被 abort 返回 `CC_FALSE`。`next` 如果也是有栈任务，不能正在运行，也不能已经结束。
 
+### `cc_tstack_await_task`
+
+```c
+cc_bool cc_tstack_await_task(cc_task_t *child, cc_uintptr *value);
+```
+
+在有栈任务中等待子任务 `child` 结束。
+
+子任务正常结束返回 `CC_TRUE`；`value != NULL` 时把子任务结束值写入 `*value`。子任务或当前任务 abort 时返回 `CC_FALSE`。
+
+### `cc_tstack_await_future`
+
+```c
+cc_bool cc_tstack_await_future(cc_future_t *future, cc_uintptr *value);
+```
+
+在有栈任务中等待 future，声明和实现由 `CC_CFG_FUTURE=1` 提供。future 已经 done 时直接返回 `CC_TRUE` 并可选地取出结果存入 `value`；pending 时使用当前有栈任务栈上的局部 waiter 挂起，resolve 后恢复并返回 `CC_TRUE`。
+
+future 或当前任务 abort 时返回 `CC_FALSE`，此时不需要再调用 `cc_future_unlink()`。
+
+### `cc_tstack_await`
+
+```c
+cc_tstack_await(x);
+cc_tstack_await(x, &value);
+```
+
+有栈任务的泛型 await。`x` 可以为 `cc_task_t *` 任务或 `cc_future_t *` future，根据参数类型分派到 `cc_tstack_await_task()` 或 `cc_tstack_await_future()`。第二个参数是用于接收结束值的可选的 `cc_uintptr *`。
+
 ### `cc_tstack_exit`
 
 ```c
@@ -855,6 +975,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 | `CC_CFG_TASK_CONV` | 没有传统任务 |
 | `CC_CFG_TASK_STACKFUL` | 没有有栈任务。`cc_tstack_is_stackful()` 仍在，始终返回 `CC_FALSE`。`cc_swap.h` 为空 |
 | `CC_CFG_RUNNER` | 没有 runner 任务组及 `cc_runner_*` 接口 |
+| `CC_CFG_FUTURE` | 不声明 `cc_future_t` / `cc_waiter_t` 等类型，不提供 `cc_future_*` 实现和 `cc_tstack_await_future()`；使用 `CC_FUTURE_AWAIT()` 会编译失败，`cc_tstack_await()` 只接受任务 |
 | `CC_CFG_RUNTIME_CHK` | 跳过公共接口的参数、任务状态检查及部分内部运行时检查。调用方必须满足全部前置条件，违反时行为未定义 |
 
 `CC_CFG_TASK_BLOCK=1` 需要 clang `-fblocks`。没有 `__BLOCKS__` 时编译失败。

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](REFERENCE.zh-CN.md)
 
-Complete cc_task API reference: data structures, interfaces, control primitives, conventional and stackful tasks, task concurrency, and platform porting. For an overview, examples, build configuration, and important notes, see the [README](README.md).
+Complete cc_task API reference: data structures, interfaces, control primitives, futures, conventional and stackful tasks, task concurrency, and platform porting. For an overview, examples, build configuration, and important notes, see the [README](README.md).
 
 ## Data Structures
 
@@ -88,6 +88,12 @@ For environments without thread-local storage, define `CC_PORT_THREAD_LOCAL` as 
 |---|---|
 | `current` | Most recently entered task, including the final ended task that may be automatically freed. Do not dereference an auto-freed pointer. |
 | `ret` | Optional completion value set by `CC_END(t, value)`, `CC_EXIT(t, value)`, or `cc_tstack_exit(value)`, obtained with `cc_task_ret()`. This value is transient and is overwritten whenever a task ends. |
+
+### `cc_future_t` / `cc_waiter_t`
+
+`cc_future_t` is a single-shot completion object. When a task awaits a future it is associated with it through a `cc_waiter_t` and resumed when the future is resolved or aborted. Multiple tasks can await the same future.
+
+Futures and waiters can be defined statically and must be initialized with `{ 0 }`. The storage of a future and of any linked waiter must remain valid until resolve/abort unlinks the waiter automatically, or the caller calls `cc_future_unlink()` explicitly.
 
 ## Main Interfaces
 
@@ -394,6 +400,91 @@ CC_FINALLY(t):
     CC_END(t, result);                 // completion value for either path
 ```
 
+## Future
+
+A future waits for a single asynchronous operation to complete and allows multiple tasks to wait for the same result. The interfaces are available when `CC_CFG_FUTURE=1` and do not depend on `CC_CFG_USE_MALLOC`. `#include "cc_task.h"` includes the related declarations.
+
+### `cc_future_resolve`
+
+```c
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
+```
+
+Marks a `pending` future as `done`, stores `value`, then synchronously resumes all waiter tasks in waiting order. Returns `CC_TRUE` on the first completion; if the future is already `done` or `aborted`, returns `CC_FALSE` and leaves the state and the stored value unchanged.
+
+### `cc_future_abort`
+
+```c
+cc_bool cc_future_abort(cc_future_t *future);
+```
+
+Marks a `pending` future as `aborted`, unlinks and synchronously resumes all waiter tasks, making them enter the abort path. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed.
+
+### `cc_future_reset`
+
+```c
+cc_bool cc_future_reset(cc_future_t *future);
+```
+
+Resets a future that is already `done` or `aborted` back to `pending` and clears the result, so the next round of operations can wait on it again. Returns `CC_TRUE` on success; if the future is still `pending`, returns `CC_FALSE`, makes no change, and leaves waiting tasks unaffected.
+
+### `cc_future_ready` / `cc_future_aborted` / `cc_future_value`
+
+```c
+cc_bool     cc_future_ready(const cc_future_t *future);
+cc_bool     cc_future_aborted(const cc_future_t *future);
+cc_uintptr  cc_future_value(const cc_future_t *future);
+```
+
+- `cc_future_ready()`: returns `CC_TRUE` for both `done` and `aborted`, and `CC_FALSE` for `pending`.
+- `cc_future_aborted()`: returns `CC_TRUE` only for `aborted`.
+- `cc_future_value()`: returns the value stored by resolve.
+
+### `CC_FUTURE_AWAIT`
+
+```c
+CC_FUTURE_AWAIT(t, future, waiter);
+CC_FUTURE_AWAIT(t, future, waiter, var);
+```
+
+A stackless task waits for `future`. `waiter` is a `cc_waiter_t *` owned exclusively by this task, usually pointing to an object in the task's capture area or in `ctx`. `var` is optional and is a writable variable that receives the `cc_uintptr` result.
+
+Rules:
+
+- future is `done`: does not suspend and keeps running; writes the result into `var` when given.
+- future is `pending`: adds the current task to the waiter list and runs `CC_WAIT(t)`, returning `cc_tr_wait`.
+- future is `aborted`: the task enters the abort path.
+- future is resolved while waiting: resumes the current task, which continues normally and reads the same result.
+- future is aborted while waiting: resumes the current task and propagates the abort.
+
+A normal resolve/abort wake-up unlinks the waiter automatically. If the task may be aborted externally with `cc_task_abort()` while waiting, a stackless task must unlink explicitly in `CC_CATCH` or `CC_FINALLY` so the future does not keep a node that points into an ended task's context:
+
+```c
+cc_waiter_t waiter = { 0 };
+cc_task_t *task = cc_task_new(CC_TASK(t)
+{
+    CC_BEGIN(t);
+    CC_FUTURE_AWAIT(t, &s_future, &$(waiter));
+CC_CATCH(t):
+    cc_future_unlink(&$(waiter)); // unlink when aborted externally while waiting
+CC_FINALLY(t):
+    CC_END(t);
+});
+```
+
+### `cc_future_link` / `cc_future_unlink`
+
+```c
+cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter);
+void    cc_future_unlink(cc_waiter_t *waiter);
+```
+
+`cc_future_link()` is normally called internally by `CC_FUTURE_AWAIT()` or the stackful await; it adds `cc_task_current()` to the waiter list. It links successfully and returns `CC_TRUE` while the future is still `pending`, and returns `CC_FALSE` otherwise.
+
+`cc_future_unlink()` removes the waiter from its future and clears its task pointer; it does nothing when the waiter is not linked. It can therefore be called repeatedly in a shared cleanup path.
+
+Futures provide no locking or cross-thread scheduling. Linking, completing, and unlinking the same future should happen within the same cooperative execution context; cross-thread or interrupt scenarios require synchronization provided by the caller.
+
 ## Conventional Tasks
 
 Conventional tasks use ordinary functions as bodies and are more portable; clang `-fblocks` is not required. State preserved across resume points lives in `ctx`, accessed with `CC_CTX(t, type)`. They use the same control primitives as closure tasks. Their interfaces are declared when `CC_CFG_TASK_CONV=1`, and `cc_tconv_new()` also requires `CC_CFG_USE_MALLOC=1`.
@@ -471,7 +562,7 @@ Stackful tasks are suitable when suspension is needed inside an ordinary functio
 
 Interfaces are declared when `CC_CFG_TASK_STACKFUL=1`. Closure variants also require `CC_CFG_TASK_BLOCK=1`. `cc_tstack_new()` and `cc_tstack_conv_new()` additionally require `CC_CFG_USE_MALLOC=1`. With `CC_CFG_TASK_STACKFUL=0`, `cc_tstack_is_stackful()` remains available and always returns `CC_FALSE`. See [***Supported Platforms***](README.md#supported-platforms) for supported architectures.
 
-A suspension API returning `CC_FALSE` means the task has been aborted. Clean up resources and return `cc_tr_end`; do not suspend again. A stackful task can abort itself by proceeding directly to cleanup and returning `cc_tr_end`; see `cc_task_abort()`.
+A suspension API returning `CC_FALSE` means the task has been aborted. Clean up resources and return `cc_tr_end`; do not suspend again. A stackful task can abort itself by proceeding directly to cleanup and returning `cc_tr_end`; see `cc_task_abort()`. Use `cc_tstack_await()` when waiting for a child task or a future; do not use the stackless `CC_AWAIT()` / `CC_FUTURE_AWAIT()` in a stackful task body.
 
 Stackful coroutines can suspend in nested functions at any call depth, avoiding the async/await propagation requirement of stackless coroutines. This example is equivalent to the one in [***Example***](README.md#example), but `func_b` is an ordinary function that can suspend without becoming a child coroutine.
 
@@ -665,6 +756,35 @@ Symmetric coroutine transfer: suspends and saves the current task's resume point
 
 Returns `CC_TRUE` on normal resume and `CC_FALSE` on abort. If `next` is also stackful, it must not be running or already ended.
 
+### `cc_tstack_await_task`
+
+```c
+cc_bool cc_tstack_await_task(cc_task_t *child, cc_uintptr *value);
+```
+
+Waits in a stackful task for the child task `child` to end.
+
+Returns `CC_TRUE` when the child ends normally; when `value != NULL`, the child's end value is written to `*value`. Returns `CC_FALSE` when the child or the current task is aborted.
+
+### `cc_tstack_await_future`
+
+```c
+cc_bool cc_tstack_await_future(cc_future_t *future, cc_uintptr *value);
+```
+
+Waits in a stackful task for a future; the declaration and implementation are provided when `CC_CFG_FUTURE=1`. When the future is already done, returns `CC_TRUE` directly and optionally stores the result into `*value`; when pending, it suspends with a local waiter on the current stackful task's stack, then resumes after resolve and returns `CC_TRUE`.
+
+Returns `CC_FALSE` when the future or the current task is aborted; in that case there is no need to call `cc_future_unlink()`.
+
+### `cc_tstack_await`
+
+```c
+cc_tstack_await(x);
+cc_tstack_await(x, &value);
+```
+
+Generic await for stackful tasks. `x` can be a `cc_task_t *` task or a `cc_future_t *` future, dispatched to `cc_tstack_await_task()` or `cc_tstack_await_future()` according to the argument type. The second argument is an optional `cc_uintptr *` that receives the completion value.
+
 ### `cc_tstack_exit`
 
 ```c
@@ -855,6 +975,7 @@ Feature switches default to `1` and must be either `0` or `1`. Override them at 
 | `CC_CFG_TASK_CONV` | No conventional tasks |
 | `CC_CFG_TASK_STACKFUL` | No stackful tasks. `cc_tstack_is_stackful()` remains available and always returns `CC_FALSE`; `cc_swap.h` is empty |
 | `CC_CFG_RUNNER` | No runner task groups or `cc_runner_*` interfaces |
+| `CC_CFG_FUTURE` | No `cc_future_t` / `cc_waiter_t` or other future types, and no `cc_future_*` implementations or `cc_tstack_await_future()`; using `CC_FUTURE_AWAIT()` fails to compile, and `cc_tstack_await()` accepts only tasks |
 | `CC_CFG_RUNTIME_CHK` | Skip public-API argument/task-state validation and selected internal runtime sanity checks. The caller must satisfy all preconditions; violations have undefined behavior |
 
 `CC_CFG_TASK_BLOCK=1` requires clang `-fblocks`; compilation fails when `__BLOCKS__` is unavailable.
