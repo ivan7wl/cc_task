@@ -170,6 +170,52 @@ static void test_runner_waiters(void)
     CHECK(cc_task_ended(a) && cc_task_ended(b) && cc_task_ended(runner));
 }
 
+static void test_reset_reuse(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    CHECK(cc_future_reset(&s_future) == CC_FALSE); // pending 不能 reset
+
+    CHECK(cc_future_resolve(&s_future, 0x11) == CC_TRUE);
+    CHECK(cc_future_reset(&s_future) == CC_TRUE);
+    CHECK(!cc_future_ready(&s_future) && !cc_future_aborted(&s_future));
+    CHECK(cc_future_value(&s_future) == 0);
+    CHECK(cc_future_reset(&s_future) == CC_FALSE); // 复位后是 pending
+
+    cc_task_t *a = make_waiter(am, sizeof(am), &s_future);
+    cc_task_t *b = make_waiter(bm, sizeof(bm), &s_future);
+    CHECK(a && b);
+    cc_task_t *cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    cur = b;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(cc_future_reset(&s_future) == CC_FALSE); // 等待中不能 reset
+
+    CHECK(cc_future_resolve(&s_future, 0x22) == CC_TRUE);
+    CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x22 && CC_CTX(b, waiter_ctx_t)->value == 0x22);
+    CHECK(CC_CTX(a, waiter_ctx_t)->catches == 0 && CC_CTX(a, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(a) && cc_task_ended(b));
+
+    CHECK(cc_future_reset(&s_future) == CC_TRUE); // done 后复位
+    CHECK(!cc_future_ready(&s_future) && !cc_future_aborted(&s_future) &&
+          cc_future_value(&s_future) == 0);
+
+    CHECK(cc_future_abort(&s_future) == CC_TRUE);
+    CHECK(cc_future_reset(&s_future) == CC_TRUE); // aborted 后复位
+    CHECK(!cc_future_ready(&s_future) && !cc_future_aborted(&s_future) &&
+          cc_future_value(&s_future) == 0);
+
+    a = make_waiter(am, sizeof(am), &s_future);
+    CHECK(a != CC_NULL);
+    cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(cc_future_resolve(&s_future, 0x33) == CC_TRUE);
+    CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x33);
+    CHECK(cc_task_ended(a));
+}
+
 
 #if CC_CFG_TASK_STACKFUL
 
@@ -317,6 +363,29 @@ static void test_tstack_external_abort(void)
     CHECK(cc_future_resolve(&s_future, 0x11) == CC_TRUE);
 }
 
+static void test_tstack_future_reset(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_future, &s_future);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(cc_future_resolve(&s_future, 0x33) == CC_TRUE);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 1 && CC_CTX(p, ts_ctx_t)->value == 0x33);
+    CHECK(cc_task_ended(p));
+
+    CHECK(cc_future_reset(&s_future) == CC_TRUE);
+    p = make_ts_parent(mem, sizeof(mem), ts_parent_future, &s_future);
+    CHECK(p != CC_NULL);
+    cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(cc_future_resolve(&s_future, 0x44) == CC_TRUE);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 1 && CC_CTX(p, ts_ctx_t)->value == 0x44);
+    CHECK(cc_task_ended(p));
+}
+
 #endif // CC_CFG_TASK_STACKFUL
 
 int main(void)
@@ -327,6 +396,7 @@ int main(void)
     test_abort_while_waiting();
     test_external_abort_cleanup();
     test_runner_waiters();
+    test_reset_reuse();
 #if CC_CFG_TASK_STACKFUL
     test_tstack_await_task();
     test_tstack_await_task_abort();
@@ -334,6 +404,7 @@ int main(void)
     test_tstack_future_wait();
     test_tstack_future_abort();
     test_tstack_external_abort();
+    test_tstack_future_reset();
 #endif
 
     return s_fail != 0;

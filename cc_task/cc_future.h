@@ -13,6 +13,8 @@
 extern "C" {
 #endif
 
+#if CC_CFG_FUTURE
+
 typedef struct _cc_future_t cc_future_t;
 typedef struct _cc_waiter_t cc_waiter_t;
 
@@ -38,8 +40,6 @@ struct _cc_future_t
     cc_future_state_e state;
 };
 
-#if CC_CFG_FUTURE
-
 //--------------------------------------------------------------------------------------------------------
 
 // internal: link waiter for the current task, called by CC_FUTURE_AWAIT
@@ -53,6 +53,10 @@ cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
 
 /** Mark aborted and wake all linked waiters with abort semantics. Returns CC_FALSE if resolved. */
 cc_bool cc_future_abort(cc_future_t *future);
+
+/** Reset a done or aborted future back to pending for reuse, clearing its value.
+ *  Returns CC_FALSE if the future is still pending (not completed yet). */
+cc_bool cc_future_reset(cc_future_t *future);
 
 /** Return CC_TRUE if future is done or aborted (CC_FUTURE_AWAIT does not suspend). */
 CC_INLINE cc_bool cc_future_ready(const cc_future_t *future)

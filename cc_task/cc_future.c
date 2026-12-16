@@ -108,4 +108,22 @@ cc_bool cc_future_abort(cc_future_t *future)
     return _future_resolve(future, 0, cc_future_state_aborted);
 }
 
+cc_bool cc_future_reset(cc_future_t *future)
+{
+    if (CC_UNLIKELY(future->state == cc_future_state_pending))
+    {
+        return CC_FALSE;
+    }
+
+    if (CC_UNLIKELY(CHK && future->waiters.next != CC_NULL && !cc_list_is_empty(&future->waiters, link)))
+    {
+        _future_bug("cc_future: reset with linked waiters");
+    }
+
+    future->waiters = (cc_future_list_t){ 0 };
+    future->value   = 0;
+    future->state   = cc_future_state_pending;
+    return CC_TRUE;
+}
+
 #endif // CC_CFG_FUTURE

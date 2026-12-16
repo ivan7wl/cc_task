@@ -486,7 +486,7 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
         return CC_TRUE;
     }
 
-    cc_waiter_t waiter = {};
+    cc_waiter_t waiter = { 0 };
     cc_future_link(future, &waiter);
 
     if (CC_UNLIKELY(!cc_tstack_wait()))
