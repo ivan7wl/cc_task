@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#include "cc_task_stackful.h"
+#include "cc_future.h"
+#include "cc_helper.h"
 #include "cc_task.h"
 #include "cc_swap.h"
 
@@ -454,6 +457,49 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     from->running = CC_TRUE; // the owner resumed this task again or trans to this task
     return CC_UNLIKELY(t->flags & cc_tf_abort) ? CC_FALSE : CC_TRUE;
 }
+
+cc_bool cc_tstack_await_task(cc_task_t *child, CC_OUT CC_NULLABLE cc_uintptr *value)
+{
+    child->next = cc_task_current();
+    if (!cc_tstack_trans(child))
+    {
+        return CC_FALSE; // child aborted
+    }
+
+    if (value) *value = cc_task_ret();
+    return CC_TRUE;
+}
+
+#if CC_CFG_FUTURE
+
+cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintptr *value)
+{
+    if (CC_UNLIKELY(cc_future_aborted(future)))
+    {
+        cc_task_abort(cc_task_current());
+        return CC_FALSE;
+    }
+
+    if (cc_future_ready(future))
+    {
+        if (value) *value = cc_future_value(future);
+        return CC_TRUE;
+    }
+
+    cc_waiter_t waiter = {};
+    cc_future_link(future, &waiter);
+
+    if (CC_UNLIKELY(!cc_tstack_wait()))
+    {
+        cc_future_unlink(&waiter); // future or self aborted
+        return CC_FALSE;
+    }
+
+    if (value) *value = cc_future_value(future);
+    return CC_TRUE;
+}
+
+#endif // CC_CFG_FUTURE
 
 // end the task from any depth
 CC_NORETURN void cc_tstack_exit(cc_uintptr ret)

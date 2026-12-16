@@ -5,7 +5,9 @@
 
 // stackful coroutines in closure (block) and conventional function variants
 
+#include "cc_helper.h"
 #include "cc_types.h"
+#include "cc_future.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,6 +76,27 @@ cc_bool cc_tstack_wait(void);
 /** Transfer to next. Return CC_TRUE on normal resume; on CC_FALSE, clean up and
  *  return cc_tr_end without suspending again. */
 cc_bool cc_tstack_trans(cc_task_t *next);
+
+/** Await a child task from a stackful task.
+ *  Return CC_TRUE on normal completion, CC_FALSE on abort, *value receives the child end value. */
+cc_bool cc_tstack_await_task(cc_task_t *child, CC_OUT CC_NULLABLE cc_uintptr *value);
+
+#if CC_CFG_FUTURE
+/** Await a future on the stackful task stack.
+ *  Return CC_TRUE on normal completion, CC_FALSE on abort, *value receives the completed future value. */
+cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintptr *value);
+#endif
+
+// generic await, usage: cc_tstack_await(x[, value]), x can be task or future (if enabled);
+// the optional value defaults to CC_NULL when omitted.
+#if CC_CFG_FUTURE
+#define cc_tstack_await(x, ...) _Generic((x),                                                       \
+                                         cc_task_t *  : cc_tstack_await_task,                       \
+                                         cc_future_t *: cc_tstack_await_future)                     \
+                                         ((x), CC_ARG_AT(1, ##__VA_ARGS__, (cc_uintptr *)CC_NULL))
+#else
+#define cc_tstack_await(x, ...) cc_tstack_await_task((x), CC_ARG_AT(1, ##__VA_ARGS__, (cc_uintptr *)CC_NULL))
+#endif // CC_CFG_FUTURE
 
 /** End with result ret from any depth; skipped frames are not unwound. */
 CC_NORETURN void cc_tstack_exit(cc_uintptr ret);
