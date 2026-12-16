@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "cc_helper.h"
+#include "cc_task.h"
+#include "cc_list.h"
+#include "cc_types.h"
+#include "cc_future.h"
+
+#if CC_CFG_FUTURE
+
+#define CHK (1 && CC_CFG_RUNTIME_CHK)
+
+static CC_NORETURN void _future_bug(const char *what)
+{
+    CC_PORT_PANIC(what);
+    __builtin_unreachable();
+}
+
+static void _future_list_init(cc_future_t *future)
+{
+    if (CC_UNLIKELY(future->waiters.next == CC_NULL))
+    {
+        cc_list_init(&future->waiters, link);
+    }
+}
+
+static void _future_wake_one(cc_future_t *future, cc_future_state_e state)
+{
+    cc_waiter_t *waiter = cc_list_first(&future->waiters);
+    cc_task_t   *task   = waiter->task;
+
+    cc_future_unlink(waiter);
+
+    if (CC_UNLIKELY(cc_task_ended(task)))
+    {
+        return;
+    }
+
+    if (CC_UNLIKELY(state == cc_future_state_aborted))
+    {
+        cc_task_abort(task);
+    }
+
+    cc_task_call(task, task, task->ctx);
+}
+
+// resolve future, then wake all waiters
+static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_state_e state)
+{
+    _future_list_init(future);
+    if (CC_UNLIKELY(future->state != cc_future_state_pending))
+    {
+        return CC_FALSE;
+    }
+
+    future->value = value;
+    future->state = state;
+
+    cc_task_t *prev = cc_task_current();
+
+    while (!cc_list_is_empty(&future->waiters, link))
+    {
+        _future_wake_one(future, state);
+    }
+
+    CC_PORT_SET_CURRENT_TASK(prev);
+    return CC_TRUE;
+}
+
+//--------------------------------------------------------------------------------------------------------
+
+cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter)
+{
+    if (CC_UNLIKELY(CHK && waiter->task))
+    {
+        _future_bug("cc_future: waiter already linked");
+    }
+
+    _future_list_init(future);
+    if (CC_UNLIKELY(future->state != cc_future_state_pending))
+    {
+        return CC_FALSE;
+    }
+
+    waiter->task = cc_task_current();
+    cc_list_add_tail(&future->waiters, waiter, link);
+    return CC_TRUE;
+}
+
+void cc_future_unlink(cc_waiter_t *waiter)
+{
+    if (CC_UNLIKELY(!waiter->task))
+    {
+        return;
+    }
+
+    cc_list_del(waiter, link);
+    waiter->task = CC_NULL;
+}
+
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value)
+{
+    return _future_resolve(future, value, cc_future_state_done);
+}
+
+cc_bool cc_future_abort(cc_future_t *future)
+{
+    return _future_resolve(future, 0, cc_future_state_aborted);
+}
+
+#endif // CC_CFG_FUTURE

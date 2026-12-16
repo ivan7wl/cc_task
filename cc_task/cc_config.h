@@ -28,6 +28,10 @@
 #define CC_CFG_RUNNER           1  // awaitable concurrent task groups
 #endif
 
+#ifndef CC_CFG_FUTURE
+#define CC_CFG_FUTURE           1  // awaitable single-shot completion objects
+#endif
+
 #ifndef CC_CFG_RUNTIME_CHK
 #define CC_CFG_RUNTIME_CHK      1  // argument validation and other runtime sanity checks
 #endif
@@ -46,6 +50,9 @@
 #endif
 #if CC_CFG_RUNNER != 0 && CC_CFG_RUNNER != 1
 #error "CC_CFG_RUNNER must be 0 or 1"
+#endif
+#if CC_CFG_FUTURE != 0 && CC_CFG_FUTURE != 1
+#error "CC_CFG_FUTURE must be 0 or 1"
 #endif
 #if CC_CFG_RUNTIME_CHK != 0 && CC_CFG_RUNTIME_CHK != 1
 #error "CC_CFG_RUNTIME_CHK must be 0 or 1"

@@ -30,29 +30,34 @@ CC_CFG_USE_MALLOC  ?= 1
 CC_CFG_TASK_BLOCK    ?= 1
 CC_CFG_TASK_CONV     ?= 1
 CC_CFG_TASK_STACKFUL ?= 1   # on by default, the checks cover the swap asm
+CC_CFG_FUTURE        ?= 1
 CC_CFG_RUNTIME_CHK   ?= 1
 CFG_FLAGS   :=  -DCC_CFG_USE_MALLOC=$(CC_CFG_USE_MALLOC) \
                 -DCC_CFG_TASK_BLOCK=$(CC_CFG_TASK_BLOCK) \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
                 -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL) \
+                -DCC_CFG_FUTURE=$(CC_CFG_FUTURE) \
                 -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 # same config with block off, for the "no -fblocks" check
 CFG_FLAGS_NB := -DCC_CFG_USE_MALLOC=$(CC_CFG_USE_MALLOC) \
                 -DCC_CFG_TASK_BLOCK=0 \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
                 -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL) \
+                -DCC_CFG_FUTURE=$(CC_CFG_FUTURE) \
                 -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 # same config with stackful off, for the cc_swap check without the swap asm
 CFG_FLAGS_NS := -DCC_CFG_USE_MALLOC=$(CC_CFG_USE_MALLOC) \
                 -DCC_CFG_TASK_BLOCK=$(CC_CFG_TASK_BLOCK) \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
                 -DCC_CFG_TASK_STACKFUL=0 \
+                -DCC_CFG_FUTURE=$(CC_CFG_FUTURE) \
                 -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 # init-only build, with no allocator and no default port object
 CFG_FLAGS_NM := -DCC_CFG_USE_MALLOC=0 \
                 -DCC_CFG_TASK_BLOCK=$(CC_CFG_TASK_BLOCK) \
                 -DCC_CFG_TASK_CONV=$(CC_CFG_TASK_CONV) \
                 -DCC_CFG_TASK_STACKFUL=$(CC_CFG_TASK_STACKFUL) \
+                -DCC_CFG_FUTURE=$(CC_CFG_FUTURE) \
                 -DCC_CFG_RUNTIME_CHK=$(CC_CFG_RUNTIME_CHK)
 
 # layout / data model checks for the other ABIs, no sysroot or libc needed
@@ -74,9 +79,13 @@ CHECKS      +=  $(TEST)/cc_task_conv_check.c
 endif
 endif
 
+ifeq ($(CC_CFG_TASK_CONV),1)
+CHECKS      +=  $(TEST)/cc_future_check.c
+endif
+
 # library source
-LIB         :=  $(SRC)/cc_task.c $(SRC)/cc_task_conv.c $(SRC)/cc_task_stackful.c $(SRC)/cc_runner.c $(SRC)/cc_port.c
-LIB_NM      :=  $(SRC)/cc_task.c $(SRC)/cc_task_conv.c $(SRC)/cc_task_stackful.c $(SRC)/cc_runner.c
+LIB         :=  $(SRC)/cc_task.c $(SRC)/cc_task_conv.c $(SRC)/cc_task_stackful.c $(SRC)/cc_runner.c $(SRC)/cc_future.c $(SRC)/cc_port.c
+LIB_NM      :=  $(SRC)/cc_task.c $(SRC)/cc_task_conv.c $(SRC)/cc_task_stackful.c $(SRC)/cc_runner.c $(SRC)/cc_future.c
 
 CHECK_BINS  :=  $(OUT)/cc_swap_check $(OUT)/cc_swap_nostk $(OUT)/cc_port_check \
                 $(OUT)/cc_helper_check $(OUT)/cc_pp_check $(OUT)/cc_primitive_check $(OUT)/cc_types_check \
@@ -90,6 +99,11 @@ ifeq ($(CC_CFG_TASK_BLOCK),1)
 CHECK_BINS  +=  $(OUT)/cc_port_override_check $(OUT)/cc_task_layout_check $(OUT)/cc_task_check
 endif
 endif
+
+ifeq ($(CC_CFG_TASK_CONV),1)
+CHECK_BINS  +=  $(OUT)/cc_future_check
+endif
+
 $(CHECK_BINS): $(SRC)/cc_config.h
 
 .DEFAULT_GOAL   :=  all
@@ -121,6 +135,10 @@ ifeq ($(CC_CFG_USE_MALLOC),1)
 	@$(OUT)/cc_runner_check || { echo "[check] cc_runner FAILED"; exit 1; }
 	@echo "[check] cc_runner: ready/wait/current/add/nested/join-any ok"
 endif
+endif
+ifeq ($(CC_CFG_TASK_CONV),1)
+	@$(OUT)/cc_future_check || { echo "[check] cc_future FAILED"; exit 1; }
+	@echo "[check] cc_future: future/waiter/abort/runner/stackful await ok"
 endif
 	@$(OUT)/cc_types_check; rc=$$?; \
 	if [ $$rc -eq 8 ]; then echo "[check] native: LP64, pointer 8 bytes"; \
@@ -242,6 +260,11 @@ $(OUT)/cc_task_conv_noblk: $(TEST)/cc_task_conv_check.c $(LIB) $(SRC)/cc_task_co
 $(OUT)/cc_runner_check: $(TEST)/cc_runner_check.c $(LIB) $(SRC)/cc_runner.h $(SRC)/cc_list.h $(SRC)/cc_task.h $(SRC)/cc_task_stackful.h $(SRC)/cc_primitive.h $(SRC)/cc_pp.h $(SRC)/cc_port.h $(SRC)/cc_swap.h $(SRC)/cc_types.h $(SRC)/cc_lc.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFG_FLAGS) $(CFLAGS) $(INC) -o $@ $(TEST)/cc_runner_check.c $(LIB) $(LDFLAGS)
+
+$(OUT)/cc_future_check: $(TEST)/cc_future_check.c $(LIB) $(SRC)/cc_future.h $(SRC)/cc_task_stackful.h $(SRC)/cc_task_stackful.c \
+                        $(SRC)/cc_list.h $(SRC)/cc_primitive.h $(SRC)/cc_pp.h $(SRC)/cc_port.h $(SRC)/cc_swap.h $(SRC)/cc_types.h $(SRC)/cc_lc.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFG_FLAGS) $(CFLAGS) $(INC) -o $@ $(TEST)/cc_future_check.c $(LIB) $(LDFLAGS)
 
 $(OUT)/cc_pp_check: $(TEST)/cc_pp_check.c $(SRC)/cc_pp.h $(SRC)/cc_helper.h
 	@mkdir -p $(OUT)

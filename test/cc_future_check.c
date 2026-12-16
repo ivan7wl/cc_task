@@ -1,0 +1,350 @@
+#include "cc_task.h"
+
+#if CC_CFG_FUTURE && CC_CFG_TASK_CONV
+
+static int s_fail;
+
+#define CHECK(c) do { if (!(c)) { s_fail++; } } while (0)
+
+static cc_future_t s_future;
+
+typedef struct
+{
+    cc_future_t *future;
+    cc_waiter_t  waiter;
+    cc_uintptr   value;
+    int          after;
+    int          catches;
+    int          finals;
+} waiter_ctx_t;
+
+static cc_tr_e waiter_body(cc_task_t *t, void *_, void *ctx)
+{
+    waiter_ctx_t *c = (waiter_ctx_t *)ctx;
+
+    CC_BEGIN(t);
+    CC_FUTURE_AWAIT(t, c->future, &c->waiter, c->value);
+    c->after++;
+    CC_CATCH(t):
+    c->catches++;
+    cc_future_unlink(&c->waiter);
+    CC_FINALLY(t):
+    c->finals++;
+    CC_END(t, c->value);
+}
+
+static cc_task_t *make_waiter(void *mem, cc_size size, cc_future_t *future)
+{
+    waiter_ctx_t init = { 0 };
+    init.future = future;
+    return cc_tconv_init(mem, size, waiter_body, &init, sizeof(init));
+}
+
+static void test_multi_waiter(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *a = make_waiter(am, sizeof(am), &s_future);
+    cc_task_t *b = make_waiter(bm, sizeof(bm), &s_future);
+    CHECK(a && b);
+
+    cc_task_t *cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    cur = b;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 0 && CC_CTX(b, waiter_ctx_t)->after == 0);
+
+    CHECK(cc_future_resolve(&s_future, 0x1234) == CC_TRUE);
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 1 && CC_CTX(b, waiter_ctx_t)->after == 1);
+    CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x1234 && CC_CTX(b, waiter_ctx_t)->value == 0x1234);
+    CHECK(CC_CTX(a, waiter_ctx_t)->catches == 0 && CC_CTX(b, waiter_ctx_t)->catches == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 1 && CC_CTX(b, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(a) && cc_task_ended(b));
+    CHECK(cc_future_ready(&s_future) && !cc_future_aborted(&s_future));
+    CHECK(cc_future_value(&s_future) == 0x1234);
+
+    CHECK(cc_future_resolve(&s_future, 0x55) == CC_FALSE);
+    CHECK(cc_future_value(&s_future) == 0x1234);
+}
+
+static void test_ready_before_await(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    CHECK(cc_future_resolve(&s_future, 0x77) == CC_TRUE);
+
+    cc_task_t *t = make_waiter(mem, sizeof(mem), &s_future);
+    CHECK(t != CC_NULL);
+    cc_task_t *cur = t;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(t, waiter_ctx_t)->after == 1);
+    CHECK(CC_CTX(t, waiter_ctx_t)->value == 0x77);
+    CHECK(CC_CTX(t, waiter_ctx_t)->catches == 0 && CC_CTX(t, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(t));
+}
+
+static void test_abort_before_await(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    CHECK(cc_future_abort(&s_future) == CC_TRUE);
+
+    cc_task_t *t = make_waiter(mem, sizeof(mem), &s_future);
+    CHECK(t != CC_NULL);
+    cc_task_t *cur = t;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(t, waiter_ctx_t)->after == 0);
+    CHECK(CC_CTX(t, waiter_ctx_t)->catches == 1);
+    CHECK(CC_CTX(t, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(t) && cc_task_aborted(t));
+    CHECK(cc_future_aborted(&s_future) && cc_future_ready(&s_future));
+}
+
+static void test_abort_while_waiting(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *a = make_waiter(am, sizeof(am), &s_future);
+    cc_task_t *b = make_waiter(bm, sizeof(bm), &s_future);
+    CHECK(a && b);
+
+    cc_task_t *cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    cur = b;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    CHECK(cc_future_abort(&s_future) == CC_TRUE);
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 0 && CC_CTX(b, waiter_ctx_t)->after == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->catches == 1 && CC_CTX(b, waiter_ctx_t)->catches == 1);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 1 && CC_CTX(b, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(a) && cc_task_ended(b));
+    CHECK(cc_task_aborted(a) && cc_task_aborted(b));
+    CHECK(cc_future_resolve(&s_future, 1) == CC_FALSE);
+}
+
+static void test_external_abort_cleanup(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *t = make_waiter(mem, sizeof(mem), &s_future);
+    CHECK(t != CC_NULL);
+    cc_task_t *cur = t;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    cc_task_abort(t);
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(t, waiter_ctx_t)->catches == 1 && CC_CTX(t, waiter_ctx_t)->finals == 1);
+    CHECK(CC_CTX(t, waiter_ctx_t)->after == 0);
+    CHECK(CC_CTX(t, waiter_ctx_t)->waiter.task == CC_NULL);
+
+    CHECK(cc_future_resolve(&s_future, 0x42) == CC_TRUE);
+    CHECK(cc_future_value(&s_future) == 0x42);
+}
+
+static void test_runner_waiters(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 rm[512];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *a = make_waiter(am, sizeof(am), &s_future);
+    cc_task_t *b = make_waiter(bm, sizeof(bm), &s_future);
+    cc_task_t *runner = cc_runner_init_n(rm, sizeof(rm), 2, a, b);
+    CHECK(a && b && runner);
+
+    cc_task_t *cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
+
+    CHECK(cc_future_resolve(&s_future, 0x66) == CC_TRUE);
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 1 && CC_CTX(b, waiter_ctx_t)->after == 1);
+    CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x66 && CC_CTX(b, waiter_ctx_t)->value == 0x66);
+    CHECK(cc_task_ended(a) && cc_task_ended(b) && cc_task_ended(runner));
+}
+
+
+#if CC_CFG_TASK_STACKFUL
+
+typedef struct
+{
+    cc_future_t *future;
+    cc_uintptr   value;
+    int          ok;
+} ts_ctx_t;
+
+static CC_ALIGN(16) cc_u8 s_child_mem[CC_TASK_SIZE(0)];
+static int s_child_abort;
+
+static cc_tr_e ts_child_ok(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    CC_YIELD(t);
+    CC_END(t, 0xAB);
+}
+
+static cc_tr_e ts_child_abort(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    CC_THROW_ON(t, 1);
+    CC_END(t, 0xBAD);
+}
+
+static cc_tr_e ts_parent_task(cc_task_t *t, void *_, void *ctx)
+{
+    ts_ctx_t *c = (ts_ctx_t *)ctx;
+    cc_tconv_func fn = s_child_abort ? ts_child_abort : ts_child_ok;
+    cc_task_t *child = cc_tconv_init(s_child_mem, sizeof(s_child_mem), fn, CC_NULL, 0);
+
+    CC_UNUSED(t, _);
+    c->ok = cc_tstack_await(child, &c->value);
+    return cc_tr_end;
+}
+
+static cc_tr_e ts_parent_future(cc_task_t *t, void *_, void *ctx)
+{
+    ts_ctx_t *c = (ts_ctx_t *)ctx;
+
+    CC_UNUSED(t, _);
+    c->ok = cc_tstack_await(c->future, &c->value);
+    return cc_tr_end;
+}
+
+static cc_task_t *make_ts_parent(void *mem, cc_size size, cc_tconv_func body, cc_future_t *future)
+{
+    ts_ctx_t init = { 0 };
+    init.future = future;
+    return cc_tstack_conv_init(mem, size, body, &init, sizeof(init));
+}
+
+static void test_tstack_await_task(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_child_abort = 0;
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_task, CC_NULL);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 1);
+    CHECK(CC_CTX(p, ts_ctx_t)->value == 0xAB);
+    CHECK(cc_task_ended(p));
+}
+
+static void test_tstack_await_task_abort(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_child_abort = 1;
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_task, CC_NULL);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 0);
+    CHECK(cc_task_ended(p));
+    s_child_abort = 0;
+}
+
+
+static void test_tstack_future_ready(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_future = (cc_future_t){ 0 };
+    CHECK(cc_future_resolve(&s_future, 0x88) == CC_TRUE);
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_future, &s_future);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 1);
+    CHECK(CC_CTX(p, ts_ctx_t)->value == 0x88);
+}
+
+static void test_tstack_future_wait(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_future, &s_future);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    CHECK(cc_future_resolve(&s_future, 0x55) == CC_TRUE);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 1);
+    CHECK(CC_CTX(p, ts_ctx_t)->value == 0x55);
+    CHECK(cc_task_ended(p));
+}
+
+static void test_tstack_future_abort(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_future, &s_future);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    CHECK(cc_future_abort(&s_future) == CC_TRUE);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 0);
+    CHECK(cc_task_ended(p) && cc_task_aborted(p));
+}
+
+static void test_tstack_external_abort(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *p = make_ts_parent(mem, sizeof(mem), ts_parent_future, &s_future);
+    CHECK(p != CC_NULL);
+    cc_task_t *cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    cc_task_abort(p);
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 0);
+    CHECK(cc_future_resolve(&s_future, 0x11) == CC_TRUE);
+}
+
+#endif // CC_CFG_TASK_STACKFUL
+
+int main(void)
+{
+    test_multi_waiter();
+    test_ready_before_await();
+    test_abort_before_await();
+    test_abort_while_waiting();
+    test_external_abort_cleanup();
+    test_runner_waiters();
+#if CC_CFG_TASK_STACKFUL
+    test_tstack_await_task();
+    test_tstack_await_task_abort();
+    test_tstack_future_ready();
+    test_tstack_future_wait();
+    test_tstack_future_abort();
+    test_tstack_external_abort();
+#endif
+
+    return s_fail != 0;
+}
+
+#else
+
+int main(void)
+{
+    return 0;
+}
+
+#endif
+

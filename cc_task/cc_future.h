@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef CC_FUTURE_H
+#define CC_FUTURE_H
+
+// future: awaitable single-shot completion object.
+
+#include "cc_types.h"
+#include "cc_list.h"
+#include "cc_primitive.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct _cc_future_t cc_future_t;
+typedef struct _cc_waiter_t cc_waiter_t;
+
+typedef cc_list_head_t(_cc_waiter_t) cc_future_list_t;
+
+typedef enum _cc_future_state_e
+{
+    cc_future_state_pending = 0,
+    cc_future_state_done,
+    cc_future_state_aborted,
+} cc_future_state_e;
+
+struct _cc_waiter_t
+{
+    cc_future_list_t link;
+    cc_task_t       *task;
+};
+
+struct _cc_future_t
+{
+    cc_future_list_t  waiters;
+    cc_uintptr        value;
+    cc_future_state_e state;
+};
+
+#if CC_CFG_FUTURE
+
+//--------------------------------------------------------------------------------------------------------
+
+// internal: link waiter for the current task, called by CC_FUTURE_AWAIT
+cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter);
+
+/** Remove waiter from its future list, used on external task abort cleanup. */
+void cc_future_unlink(cc_waiter_t *waiter);
+
+/** Store value, mark done and resume all linked waiters. Returns CC_FALSE if resolved. */
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
+
+/** Mark aborted and wake all linked waiters with abort semantics. Returns CC_FALSE if resolved. */
+cc_bool cc_future_abort(cc_future_t *future);
+
+/** Return CC_TRUE if future is done or aborted (CC_FUTURE_AWAIT does not suspend). */
+CC_INLINE cc_bool cc_future_ready(const cc_future_t *future)
+{
+    return (future->state != cc_future_state_pending) ? CC_TRUE : CC_FALSE;
+}
+
+/** Return CC_TRUE if future was aborted. */
+CC_INLINE cc_bool cc_future_aborted(const cc_future_t *future)
+{
+    return (future->state == cc_future_state_aborted) ? CC_TRUE : CC_FALSE;
+}
+
+/** Return the completed value; caller ensures the future is done. */
+CC_INLINE cc_uintptr cc_future_value(const cc_future_t *future)
+{
+    return future->value;
+}
+
+//--------------------------------------------------------------------------------------------------------
+
+// await a future: CC_FUTURE_AWAIT(t, future, waiter[, value_var])
+#define CC_FUTURE_AWAIT(t, future, waiter, ...)                                                     \
+do                                                                                                  \
+{                                                                                                   \
+    CC_THROW_ON((t), cc_future_aborted(future));                                                    \
+    if (!cc_future_ready(future))                                                                   \
+    {                                                                                               \
+        cc_future_link(future, (waiter));                                                           \
+        CC_WAIT((t));                                                                               \
+    }                                                                                               \
+    if (CC_NARG(t, ##__VA_ARGS__) > 1)                                                              \
+    {                                                                                               \
+        cc_uintptr cc_ret_;                                                                         \
+        CC_UNUSED(cc_ret_);                                                                         \
+        (CC_ARG_AT(1, ##__VA_ARGS__, cc_ret_)) = cc_future_value(future);                           \
+    }                                                                                               \
+} while (0)
+
+#else // CC_CFG_FUTURE
+
+#define CC_FUTURE_AWAIT(...) do {                                                                   \
+    CC_STATIC_ASSERT(0, "cc_future: CC_CFG_FUTURE is 0");                                           \
+    CC_UNUSED(__VA_ARGS__);                                                                         \
+} while (0)
+
+#endif // CC_CFG_FUTURE
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // CC_FUTURE_H
