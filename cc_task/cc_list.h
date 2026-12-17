@@ -13,11 +13,11 @@
 // type: the type of the entry (container) struct, which has this struct as a field
 // next: points to next entry (container)
 // prev: points to previous entry (container)
-#define cc_list_head_t(type)                                \
-    struct _ ## type ## _list_node_t                        \
-    {                                                       \
-        struct type *next;                                  \
-        struct type *prev;                                  \
+#define cc_list_head_t(type)                                                                                   \
+    struct _ ## type ## _list_node_t                                                                           \
+    {                                                                                                          \
+        union { struct type *next; __UINTPTR_TYPE__ next_u; };                                                 \
+        union { struct type *prev; __UINTPTR_TYPE__ prev_u; };                                                 \
     }
 
 //-------------------------------------------------------------------------------------------------------
@@ -25,25 +25,14 @@
 // get container (entry) type
 #define cc_list_type(head)                  __typeof__(*((head)->next))
 
-#define cc_list_entry_raw(head, field)      ((cc_list_type(head) *)((unsigned char *)(head) - __builtin_offsetof(cc_list_type(head), field)))
+// get byte offset of list node field inside container
+#define cc_list_off(head, field)            __builtin_offsetof(cc_list_type(head), field)
 
-// Keep the shadow-container address opaque to the optimizer.
-// Input-only asm plus the memory clobber avoids the extra output-register move;
-// the "memory" clobber is still required for GCC, otherwise it may reuse a stale head.next.
-#if defined(__GNUC__) || defined(__clang__)
-#define cc_list_entry(head, field)          ({                                                                  \
-                                                __UINTPTR_TYPE__ _addr = (__UINTPTR_TYPE__)(head) -             \
-                                                    __builtin_offsetof(cc_list_type(head), field);              \
-                                                cc_list_type(head) *_container = (cc_list_type(head) *)_addr;   \
-                                                __asm__ __volatile__("" : : "r"(_container) : "memory");        \
-                                                _container;                                                     \
-                                            })
-#else
-#define cc_list_entry(head, field)          cc_list_entry_raw(head, field)
-#endif
+// get shadow container scalar address of list head
+#define cc_list_entry(head, field)          ((__UINTPTR_TYPE__)(head) - cc_list_off(head, field))
 
-// get shadow container of list head
-#define cc_list_node(entry, field)          (&(entry)->field)
+// get list node pointer from container scalar address
+#define cc_list_node(head, addr, field)     ((__typeof__(head))((addr) + cc_list_off(head, field)))
 
 #define cc_list_first(head)                 ((head)->next)
 
@@ -56,52 +45,69 @@
 //-------------------------------------------------------------------------------------------------------
 
 // init a list head, field is the field name of node in container struct
-#define cc_list_init(head, field)           ({                                                                  \
-                                                cc_list_type(head) *_e = cc_list_entry((head), field);          \
-                                                _e->field.next = _e->field.prev = _e;                           \
+#define cc_list_init(head, field)           ({                                                                 \
+                                                __typeof__(head) _h = (head);                                  \
+                                                _h->next_u = _h->prev_u = cc_list_entry(_h, field);            \
                                             })
 
-#define CC_LIST_HEAD_INIT(head, field)      { cc_list_entry_raw(head, field), cc_list_entry_raw(head, field) }
+#define CC_LIST_HEAD_INIT(head, field)      { { .next_u = cc_list_entry(head, field) },                        \
+                                              { .prev_u = cc_list_entry(head, field) } }
 
-#define cc_list_is_empty(head, field)       ({                                                                  \
-                                                cc_list_type(head) *_e = cc_list_entry((head), field);          \
-                                                _e->field.next == _e;                                           \
+#define cc_list_is_empty(head, field)       ({                                                                 \
+                                                __typeof__(head) _h = (head);                                  \
+                                                _h->next_u == cc_list_entry(_h, field);                        \
                                             })
 
 // insert entry b between a and c
-#define cc_list_insert(a, b, c, field)      do                                                                  \
-                                            {                                                                   \
-                                                __typeof__(a) _a = (a);                                         \
-                                                __typeof__(b) _b = (b);                                         \
-                                                __typeof__(c) _c = (c);                                         \
-                                                _c->field.prev = _b;                                            \
-                                                _b->field.next = _c;                                            \
-                                                _b->field.prev = _a;                                            \
-                                                _a->field.next = _b;                                            \
+#define cc_list_insert(a, b, c, field)      do                                                                 \
+                                            {                                                                  \
+                                                __typeof__(a) _a = (a);                                        \
+                                                __typeof__(b) _b = (b);                                        \
+                                                __typeof__(c) _c = (c);                                        \
+                                                __typeof__(&_b->field) _an = &_a->field;                       \
+                                                __typeof__(&_b->field) _bn = &_b->field;                       \
+                                                __typeof__(&_b->field) _cn = &_c->field;                       \
+                                                _bn->next_u = (__UINTPTR_TYPE__)_c;                            \
+                                                _bn->prev_u = (__UINTPTR_TYPE__)_a;                            \
+                                                _an->next_u = (__UINTPTR_TYPE__)_b;                            \
+                                                _cn->prev_u = (__UINTPTR_TYPE__)_b;                            \
                                             } while (0)
 
 // delete entry from list
-#define cc_list_del(entry, field)           do                                                                  \
-                                            {                                                                   \
-                                                __typeof__(entry) _e = (entry);                                 \
-                                                __typeof__(_e)    _p = cc_list_prev(_e, field);                 \
-                                                __typeof__(_e)    _n = cc_list_next(_e, field);                 \
-                                                _n->field.prev = _p;                                            \
-                                                _p->field.next = _n;                                            \
+#define cc_list_del(entry, field)           do                                                                 \
+                                            {                                                                  \
+                                                __typeof__(entry) _e = (entry);                                \
+                                                __typeof__(&_e->field) _en = &_e->field;                       \
+                                                __typeof__(_en) _p = cc_list_node(_en, _en->prev_u, field);    \
+                                                __typeof__(_en) _n = cc_list_node(_en, _en->next_u, field);    \
+                                                _p->next_u = _en->next_u;                                      \
+                                                _n->prev_u = _en->prev_u;                                      \
                                             } while (0)
 
 // add entry to the first of list
-#define cc_list_add(head, entry, field)     do                                                                  \
-                                            {                                                                   \
-                                                cc_list_type(head) *_e = cc_list_entry((head), field);          \
-                                                cc_list_insert(_e, (entry), _e->field.next, field);             \
+#define cc_list_add(head, entry, field)     do                                                                 \
+                                            {                                                                  \
+                                                __typeof__(head) _h  = (head);                                 \
+                                                __typeof__(entry) _e = (entry);                                \
+                                                __typeof__(_h) _en   = &_e->field;                             \
+                                                __typeof__(_h) _n    = cc_list_node(_h, _h->next_u, field);    \
+                                                _en->next_u = _h->next_u;                                      \
+                                                _en->prev_u = cc_list_entry(_h, field);                        \
+                                                _h->next_u  = (__UINTPTR_TYPE__)_e;                            \
+                                                _n->prev_u  = (__UINTPTR_TYPE__)_e;                            \
                                             } while (0)
 
 // add entry to the last of list
-#define cc_list_add_tail(head, entry, field) do                                                                 \
-                                            {                                                                   \
-                                                cc_list_type(head) *_e = cc_list_entry((head), field);          \
-                                                cc_list_insert(_e->field.prev, (entry), _e, field);             \
+#define cc_list_add_tail(h, e, f)           do                                                                 \
+                                            {                                                                  \
+                                                __typeof__(h) _h   = (h);                                      \
+                                                __typeof__(e) _e   = (e);                                      \
+                                                __typeof__(_h) _en = &_e->f;                                   \
+                                                __typeof__(_h) _p  = cc_list_node(_h, _h->prev_u, f);          \
+                                                _en->next_u = cc_list_entry(_h, f);                            \
+                                                _en->prev_u = _h->prev_u;                                      \
+                                                _p->next_u  = (__UINTPTR_TYPE__)_e;                            \
+                                                _h->prev_u  = (__UINTPTR_TYPE__)_e;                            \
                                             } while (0)
 
 //-------------------------------------------------------------------------------------------------------
@@ -111,20 +117,22 @@
 // t: temp variable, the list entry type
 // f: field name
 
-#define cc_list_foreach(h, i, f)                    for ((i) = cc_list_first(h);                                \
-                                                         (i) != cc_list_entry(h, f);                            \
+#define cc_list_foreach(h, i, f)                    for ((i) = cc_list_first(h);                               \
+                                                         (__UINTPTR_TYPE__)(i) != cc_list_entry(h, f);         \
                                                          (i) = cc_list_next(i, f))
 
-#define cc_list_foreach_safe(h, i, t, f)            for ((i) = cc_list_first(h), (t) = cc_list_next(i, f);      \
-                                                         (i) != cc_list_entry(h, f);                            \
-                                                         (i) = (t), (t) = cc_list_next(i, f))
+#define cc_list_foreach_safe(h, i, t, f)            for ((i) = cc_list_first(h);                               \
+                                                         (__UINTPTR_TYPE__)(i) != cc_list_entry(h, f) &&       \
+                                                         ((t) = cc_list_next(i, f), 1);                        \
+                                                         (i) = (t))
 
-#define cc_list_foreach_reverse(h, i, f)            for ((i) = cc_list_last(h);                                 \
-                                                         (i) != cc_list_entry(h, f);                            \
+#define cc_list_foreach_reverse(h, i, f)            for ((i) = cc_list_last(h);                                \
+                                                         (__UINTPTR_TYPE__)(i) != cc_list_entry(h, f);         \
                                                          (i) = cc_list_prev(i, f))
 
-#define cc_list_foreach_reverse_safe(h, i, t, f)    for ((i) = cc_list_last(h), (t) = cc_list_prev(i, f);       \
-                                                         (i) != cc_list_entry(h, f);                            \
-                                                         (i) = (t), (t) = cc_list_prev(i, f))
+#define cc_list_foreach_reverse_safe(h, i, t, f)    for ((i) = cc_list_last(h);                                \
+                                                         (__UINTPTR_TYPE__)(i) != cc_list_entry(h, f) &&       \
+                                                         ((t) = cc_list_prev(i, f), 1);                        \
+                                                         (i) = (t))
 
 #endif // CC_LIST_H
