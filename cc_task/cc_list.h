@@ -50,8 +50,8 @@
                                                 _h->next_u = _h->prev_u = cc_list_entry(_h, field);            \
                                             })
 
-#define CC_LIST_HEAD_INIT(head, field)      { { .next_u = cc_list_entry(head, field) },                        \
-                                              { .prev_u = cc_list_entry(head, field) } }
+#define CC_LIST_HEAD_INIT(head, field)      { { .next_u = cc_list_entry(&(head), field) },                     \
+                                              { .prev_u = cc_list_entry(&(head), field) } }
 
 #define cc_list_is_empty(head, field)       ({                                                                 \
                                                 __typeof__(head) _h = (head);                                  \
