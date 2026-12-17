@@ -133,14 +133,13 @@ clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
 
 ```shell
 gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -Icc_task -Wuninitialized -Werror=uninitialized \
-    -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
-    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
+    your_app.c cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
     cc_task/cc_future.c cc_task/cc_port.c
 ```
 
 更多说明见[***平台适配和裁剪***](REFERENCE.zh-CN.md#%E5%B9%B3%E5%8F%B0%E9%80%82%E9%85%8D%E5%92%8C%E8%A3%81%E5%89%AA)。
 
-为避免跨越恢复点误用栈变量，建议添加 `-Wuninitialized` 和 `-Wconditional-uninitialized` 和对应的`-Werror`。
+为避免跨越恢复点误用栈变量，建议添加 `-Wuninitialized` 和对应的 `-Werror`。使用 Clang 时还应添加 `-Wconditional-uninitialized` 和 `-Werror=conditional-uninitialized`；GCC 不支持这两个 Clang 专有参数。
 
 ```c
 CC_BEGIN(t);    // on resume, jump to the last resume point; n = 10 may be skipped
@@ -250,7 +249,7 @@ for (;;)
 
 ## 注意事项
 
-* 普通栈变量无法跨越恢复点保留。建议编译时打开 `-Wuninitialized` 和 `-Wconditional-uninitialized`。
+* 普通栈变量无法跨越恢复点保留。建议编译时打开 `-Wuninitialized`；使用 Clang 时再打开 `-Wconditional-uninitialized`。
 * 要跨恢复点保存的状态，用捕获变量，或放在普通函数任务的 `ctx` 里。不能捕获 `__block` 变量或 block。
 * 不能捕获数组。可以把数组放进结构体，再捕获这个结构体。
 * 捕获变量是只读的，写入要用 `$()`，例如 `for ($(i) = 0; i != 10; $(i)++)`。

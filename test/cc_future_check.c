@@ -7,6 +7,13 @@ static int s_fail;
 #define CHECK(c) do { if (!(c)) { s_fail++; } } while (0)
 
 static cc_future_t s_future;
+static int         s_future_evals;
+
+static cc_future_t *counted_future(void)
+{
+    s_future_evals++;
+    return &s_future;
+}
 
 typedef struct
 {
@@ -17,6 +24,21 @@ typedef struct
     int          catches;
     int          finals;
 } waiter_ctx_t;
+
+static cc_tr_e single_eval_body(cc_task_t *t, void *_, void *ctx)
+{
+    waiter_ctx_t *c = (waiter_ctx_t *)ctx;
+
+    CC_BEGIN(t);
+    CC_FUTURE_AWAIT(t, counted_future(), &c->waiter, c->value);
+    c->after++;
+    CC_CATCH(t):
+    c->catches++;
+    cc_future_unlink(&c->waiter);
+    CC_FINALLY(t):
+    c->finals++;
+    CC_END(t, c->value);
+}
 
 static cc_tr_e waiter_body(cc_task_t *t, void *_, void *ctx)
 {
@@ -69,6 +91,22 @@ static void test_multi_waiter(void)
     CHECK(cc_future_value(&s_future) == 0x1234);
 }
 
+static void test_link_explicit_task(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *task = make_waiter(mem, sizeof(mem), &s_future);
+    CHECK(task != CC_NULL);
+
+    cc_waiter_t waiter = { 0 };
+    CHECK(cc_task_current() != task);
+    CHECK(cc_future_link(&s_future, task, &waiter) == CC_TRUE);
+    CHECK(waiter.task == task);
+    cc_future_unlink(&waiter);
+    CHECK(waiter.task == CC_NULL);
+}
+
 static void test_ready_before_await(void)
 {
     static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
@@ -84,6 +122,35 @@ static void test_ready_before_await(void)
     CHECK(CC_CTX(t, waiter_ctx_t)->value == 0x77);
     CHECK(CC_CTX(t, waiter_ctx_t)->catches == 0 && CC_CTX(t, waiter_ctx_t)->finals == 1);
     CHECK(cc_task_ended(t));
+}
+
+static void test_future_presuspend_evaluation(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    CHECK(cc_future_resolve(&s_future, 0x66) == CC_TRUE);
+    cc_task_t *task = cc_tconv_init(mem, sizeof(mem), single_eval_body, CC_NULL, sizeof(waiter_ctx_t));
+    CHECK(task != CC_NULL);
+
+    s_future_evals = 0;
+    cc_task_t *cur = task;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(s_future_evals == 2);
+    CHECK(CC_CTX(task, waiter_ctx_t)->value == 0x66);
+
+    s_future = (cc_future_t){ 0 };
+    task = cc_tconv_init(mem, sizeof(mem), single_eval_body, CC_NULL, sizeof(waiter_ctx_t));
+    CHECK(task != CC_NULL);
+
+    s_future_evals = 0;
+    cur = task;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(s_future_evals == 1);
+    CHECK(cc_future_resolve(&s_future, 0x67) == CC_TRUE);
+    CHECK(s_future_evals == 2);
+    CHECK(CC_CTX(task, waiter_ctx_t)->value == 0x67);
+    CHECK(cc_task_ended(task));
 }
 
 static void test_abort_before_await(void)
@@ -391,7 +458,9 @@ static void test_tstack_future_reset(void)
 int main(void)
 {
     test_multi_waiter();
+    test_link_explicit_task();
     test_ready_before_await();
+    test_future_presuspend_evaluation();
     test_abort_before_await();
     test_abort_while_waiting();
     test_external_abort_cleanup();

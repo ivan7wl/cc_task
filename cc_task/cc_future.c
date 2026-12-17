@@ -69,7 +69,7 @@ static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_
 
 //--------------------------------------------------------------------------------------------------------
 
-cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter)
+cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter)
 {
     if (CC_UNLIKELY(CHK && waiter->task))
     {
@@ -82,7 +82,7 @@ cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter)
         return CC_FALSE;
     }
 
-    waiter->task = cc_task_current();
+    waiter->task = task;
     cc_list_add_tail(&future->waiters, waiter, link);
     return CC_TRUE;
 }

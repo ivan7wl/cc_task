@@ -475,11 +475,11 @@ CC_FINALLY(t):
 ### `cc_future_link` / `cc_future_unlink`
 
 ```c
-cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter);
+cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter);
 void    cc_future_unlink(cc_waiter_t *waiter);
 ```
 
-`cc_future_link()` 通常由 `CC_FUTURE_AWAIT()` 或有栈 await 内部调用，把 `cc_task_current()` 加入等待链。future 仍为 `pending` 时链接成功并返回 `CC_TRUE`，否则返回 `CC_FALSE`。
+`cc_future_link()` 通常由 `CC_FUTURE_AWAIT()` 或有栈 await 内部调用，把指定的 `task` 加入等待链。future 仍为 `pending` 时链接成功并返回 `CC_TRUE`，否则返回 `CC_FALSE`。
 
 `cc_future_unlink()` 从所属 future 摘除 waiter 并清空其任务指针；waiter 原本没有链接时不做任何事。因此可以在公共清理路径中重复调用。
 

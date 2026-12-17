@@ -42,8 +42,8 @@ struct _cc_future_t
 
 //--------------------------------------------------------------------------------------------------------
 
-// internal: link waiter for the current task, called by CC_FUTURE_AWAIT
-cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter);
+// internal: link waiter for task, called by CC_FUTURE_AWAIT
+cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter);
 
 /** Remove waiter from its future list, used on external task abort cleanup. */
 void cc_future_unlink(cc_waiter_t *waiter);
@@ -82,10 +82,11 @@ CC_INLINE cc_uintptr cc_future_value(const cc_future_t *future)
 #define CC_FUTURE_AWAIT(t, future, waiter, ...)                                                     \
 do                                                                                                  \
 {                                                                                                   \
-    CC_THROW_ON((t), cc_future_aborted(future));                                                    \
-    if (!cc_future_ready(future))                                                                   \
+    cc_future_t *cc_future_ = (future);                                                             \
+    CC_THROW_ON((t), cc_future_aborted(cc_future_));                                                \
+    if (!cc_future_ready(cc_future_))                                                               \
     {                                                                                               \
-        cc_future_link(future, (waiter));                                                           \
+        cc_future_link(cc_future_, (t), (waiter));                                                  \
         CC_WAIT((t));                                                                               \
     }                                                                                               \
     if (CC_NARG(t, ##__VA_ARGS__) > 1)                                                              \

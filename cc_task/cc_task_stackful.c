@@ -474,9 +474,11 @@ cc_bool cc_tstack_await_task(cc_task_t *child, CC_OUT CC_NULLABLE cc_uintptr *va
 
 cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintptr *value)
 {
+    cc_task_t *task = cc_task_current();
+
     if (CC_UNLIKELY(cc_future_aborted(future)))
     {
-        cc_task_abort(cc_task_current());
+        cc_task_abort(task);
         return CC_FALSE;
     }
 
@@ -487,7 +489,7 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
     }
 
     cc_waiter_t waiter = { 0 };
-    cc_future_link(future, &waiter);
+    cc_future_link(future, task, &waiter);
 
     if (CC_UNLIKELY(!cc_tstack_wait()))
     {

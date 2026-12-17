@@ -133,14 +133,13 @@ With GCC or another compiler, use `-DCC_CFG_TASK_BLOCK=0` to disable closures, o
 
 ```shell
 gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -Icc_task -Wuninitialized -Werror=uninitialized \
-    -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
-    cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
+    your_app.c cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
     cc_task/cc_future.c cc_task/cc_port.c
 ```
 
 See [***Platform Porting and Feature Trimming***](REFERENCE.md#platform-porting-and-feature-trimming) for details.
 
-To catch accidental use of stack variables across suspension points, add `-Wuninitialized` and `-Wconditional-uninitialized`, together with their corresponding `-Werror` options.
+To catch accidental use of stack variables across suspension points, enable `-Wuninitialized` and its corresponding `-Werror` option. With Clang, also enable `-Wconditional-uninitialized` and `-Werror=conditional-uninitialized`; GCC does not support these Clang-specific options.
 
 ```c
 CC_BEGIN(t);    // on resume, jump to the last resume point; n = 10 may be skipped
@@ -250,7 +249,7 @@ for (;;)
 
 ## Important Notes
 
-* Plain stack variables cannot be preserved across suspension points. Enable `-Wuninitialized` and `-Wconditional-uninitialized` when compiling.
+* Plain stack variables cannot be preserved across suspension points. Enable `-Wuninitialized`; with Clang, also enable `-Wconditional-uninitialized`.
 * Store state that must survive suspension in captured variables or in a conventional task's `ctx`. `__block` variables and blocks cannot be captured.
 * Arrays cannot be captured directly. Put the array in a struct and capture the struct instead.
 * Captured variables are read-only. Use `$()` for writes, for example `for ($(i) = 0; i != 10; $(i)++)`.

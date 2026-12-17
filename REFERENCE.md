@@ -475,11 +475,11 @@ CC_FINALLY(t):
 ### `cc_future_link` / `cc_future_unlink`
 
 ```c
-cc_bool cc_future_link(cc_future_t *future, cc_waiter_t *waiter);
+cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter);
 void    cc_future_unlink(cc_waiter_t *waiter);
 ```
 
-`cc_future_link()` is normally called internally by `CC_FUTURE_AWAIT()` or the stackful await; it adds `cc_task_current()` to the waiter list. It links successfully and returns `CC_TRUE` while the future is still `pending`, and returns `CC_FALSE` otherwise.
+`cc_future_link()` is normally called internally by `CC_FUTURE_AWAIT()` or the stackful await; it adds the specified `task` to the waiter list. It links successfully and returns `CC_TRUE` while the future is still `pending`, and returns `CC_FALSE` otherwise.
 
 `cc_future_unlink()` removes the waiter from its future and clears its task pointer; it does nothing when the waiter is not linked. It can therefore be called repeatedly in a shared cleanup path.
 
