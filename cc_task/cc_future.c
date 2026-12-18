@@ -18,7 +18,7 @@ static CC_NORETURN void _future_bug(const char *what)
 
 static void _future_list_init(cc_future_t *future)
 {
-    if (CC_UNLIKELY(future->waiters.next == CC_NULL))
+    if (CC_UNLIKELY(future->waiters.next == 0))
     {
         cc_list_init(&future->waiters, link);
     }
@@ -115,7 +115,7 @@ cc_bool cc_future_reset(cc_future_t *future)
         return CC_FALSE;
     }
 
-    if (CC_UNLIKELY(CHK && future->waiters.next != CC_NULL && !cc_list_is_empty(&future->waiters, link)))
+    if (CC_UNLIKELY(CHK && future->waiters.next != 0 && !cc_list_is_empty(&future->waiters, link)))
     {
         _future_bug("cc_future: reset with linked waiters");
     }

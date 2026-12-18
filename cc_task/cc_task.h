@@ -18,6 +18,7 @@
 // cc_task_conv.h: conventional function pointer bodies
 // cc_task_stackful.h: stackful variants
 // cc_runner.h: awaitable concurrency task group
+// cc_future.h: awaitable async completion object
 
 #include "cc_primitive.h"
 #include "cc_port.h"
