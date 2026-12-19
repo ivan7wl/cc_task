@@ -114,6 +114,27 @@
                                                 _h->prev  = (__UINTPTR_TYPE__)_e;                              \
                                             } while (0)
 
+// move every entry of src onto the head of dst; src head is left unchanged
+#define cc_list_splice(dst, src, field)     do                                                                 \
+                                            {                                                                  \
+                                                __typeof__(dst) _d = (dst);                                    \
+                                                __typeof__(src) _s = (src);                                    \
+                                                if (_d != _s && !cc_list_is_empty(_s, field))                  \
+                                                {                                                              \
+                                                    __UINTPTR_TYPE__ _de = cc_list_entry(_d, field);           \
+                                                    __UINTPTR_TYPE__ _fu = _s->next;                           \
+                                                    __UINTPTR_TYPE__ _lu = _s->prev;                           \
+                                                    __UINTPTR_TYPE__ _nu = _d->next;                           \
+                                                    __typeof__(_d) _fn   = cc_list_node(_d, _fu, field);       \
+                                                    __typeof__(_d) _ln   = cc_list_node(_d, _lu, field);       \
+                                                    __typeof__(_d) _nn   = cc_list_node(_d, _nu, field);       \
+                                                    _d->next  = _fu;                                           \
+                                                    _fn->prev = _de;                                           \
+                                                    _ln->next = _nu;                                           \
+                                                    _nn->prev = _lu;                                           \
+                                                }                                                              \
+                                            } while (0)
+
 //-------------------------------------------------------------------------------------------------------
 // list iterators:
 // h: list head
