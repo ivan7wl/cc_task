@@ -301,10 +301,9 @@ Ends immediately from anywhere in the task body. Completion values follow the sa
 
 ```c
 CC_FINALIZE(t);
-CC_FINALIZE(t, value);
 ```
 
-Ends the current task early and enters `CC_FINALLY():`. Without `CC_FINALLY():`, this is the same as reaching `CC_END()`. The optional `value` follows the same completion-value rules as `CC_END`. `CC_EXIT()` does not enter `CC_FINALLY():`.
+Ends the current task early and enters `CC_FINALLY():`. Without `CC_FINALLY():`, this is the same as reaching `CC_END()` with no completion value. `CC_FINALIZE()` takes no completion value; when `CC_FINALLY` is present, the completion value comes from the following `CC_END`. `CC_EXIT()` does not enter `CC_FINALLY():`.
 
 ### `CC_YIELD`
 
@@ -577,6 +576,22 @@ Replaces the function in `t` and runs it immediately, returning the new body's `
 
 Returns `cc_tr_error` without modifying `t` if `t` is stackful or `ctx_size` exceeds its current capacity.
 
+### Context Alignment
+
+`ctx` is 8-byte aligned on LP64 and 4-byte aligned on ILP32. `CC_CTX()` accesses the context at that alignment.
+
+If `ctx` must hold fields with a stricter alignment requirement, the caller must guarantee that alignment by hand: arrange the fields manually, insert padding, and mark the struct with the packed attribute so the compiler does not reorder or pad it to natural alignment. The task object's base address must also satisfy the alignment of those fields.
+
+Using ILP32 as the example: the task header is 20 bytes, and `ctx` is laid out immediately after the header, starting at offset 20. A 4-byte `pad` must be inserted before `stamp`, and the struct must be packed, to keep `stamp` aligned.
+
+```c
+typedef struct __attribute__((packed))
+{
+    cc_u32 pad;     // task offset 20
+    cc_u64 stamp;   // task offset 24
+} ctx_t;
+```
+
 ## Stackful Tasks
 
 Stackful tasks are suitable when suspension is needed inside an ordinary function call chain. Local variables and nested call frames are preserved on an independent stack. Do not use stackless macros such as `CC_BEGIN()`, `CC_YIELD()`, or `CC_AWAIT()` in a stackful body. A body can return only `cc_tr_end`. Execution is still driven by `cc_task_resume()`.
@@ -634,22 +649,6 @@ A: call B ...
 B: c = 11
 B: c = 12
 A: B return, code = 12
-```
-
-### Context Alignment
-
-`ctx` is 8-byte aligned on LP64 and 4-byte aligned on ILP32. `CC_CTX()` accesses the context at that alignment.
-
-If `ctx` must hold fields with a stricter alignment requirement, the caller must guarantee that alignment by hand: arrange the fields manually, insert padding, and mark the struct with the packed attribute so the compiler does not reorder or pad it to natural alignment. The task object's base address must also satisfy the alignment of those fields.
-
-On ILP32 the task header is 20 bytes, and `ctx` is laid out immediately after the header, starting at offset 20. A 4-byte `pad` must be inserted before `stamp`, and the struct must be packed, to keep `stamp` aligned.
-
-```c
-typedef struct __attribute__((packed))
-{
-    cc_u32 pad;     // task offset 20
-    cc_u64 stamp;   // task offset 24
-} ctx_t;
 ```
 
 ### `cc_tstack_is_stackful`

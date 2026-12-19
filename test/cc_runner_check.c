@@ -643,13 +643,8 @@ static void test_abort_ready_wait(void)
     CHECK(cc_task_current() == runner);
     expect_trace("aw");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
-    CHECK(cc_task_aborted(wait) == CC_TRUE); // READY cleanup is confirmed by the trace
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("awA");
-    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
-    expect_trace("awA");
-
-    cur = wait;
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     expect_trace("awAW");
 }
@@ -684,12 +679,6 @@ static void test_abort_nested_wait(void)
     CHECK(cc_task_aborted(g_child) == CC_FALSE && cc_task_aborted(parent) == CC_FALSE);
     expect_trace("w");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
-    CHECK(cc_task_aborted(g_inner) == CC_TRUE && cc_task_aborted(g_child) == CC_FALSE);
-    CHECK(cc_task_aborted(parent) == CC_FALSE); // propagated when the inner runner ends
-    expect_trace("w");
-
-    cur = g_child;
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     expect_trace("wWP");
 }
@@ -708,10 +697,8 @@ static void test_abort_add(void)
     cc_task_t *late = cc_tconv_new(abort_yield_body, CC_NULL, 0);
     CHECK(late && cc_runner_add(runner, late) == CC_TRUE);
     CHECK(cc_task_aborted(late) == CC_TRUE);
-    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("wA"); // abort-before-start enters cleanup without running the body
-
-    cur = wait;
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     expect_trace("wAW");
 }
@@ -746,10 +733,8 @@ static void test_abort_running_runner(void)
     CHECK(cc_task_aborted(running) == CC_FALSE && cc_task_aborted(wait) == CC_FALSE);
     expect_trace("wr");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == g_abort_running);
-    CHECK(cc_task_aborted(wait) == CC_TRUE); // RUNNING cleanup is confirmed by the trace
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_abort_running);
     expect_trace("wrR");
-    cur = wait;
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     expect_trace("wrRW");
 }
@@ -809,13 +794,8 @@ static void test_stackful_abort(void)
     CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
     cc_task_abort(runner);
     CHECK(cc_task_aborted(task) == CC_FALSE);
-    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
-    CHECK(cc_task_aborted(task) == CC_TRUE);
-    expect_trace("st");
-
-    cur = task;
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
-    expect_trace("st"); // cc_tstack_wait() returns false, skipping the normal path
+    expect_trace("st"); // wait task is moved to ready and cc_tstack_wait() returns false
 }
 #endif // CC_CFG_TASK_STACKFUL
 

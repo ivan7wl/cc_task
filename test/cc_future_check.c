@@ -136,7 +136,7 @@ static void test_future_presuspend_evaluation(void)
     s_future_evals = 0;
     cc_task_t *cur = task;
     CHECK(cc_task_resume(&cur) == cc_tr_end);
-    CHECK(s_future_evals == 2);
+    CHECK(s_future_evals == 1);
     CHECK(CC_CTX(task, waiter_ctx_t)->value == 0x66);
 
     s_future = (cc_future_t){ 0 };
@@ -148,7 +148,7 @@ static void test_future_presuspend_evaluation(void)
     CHECK(cc_task_resume(&cur) == cc_tr_wait);
     CHECK(s_future_evals == 1);
     CHECK(cc_future_resolve(&s_future, 0x67) == CC_TRUE);
-    CHECK(s_future_evals == 2);
+    CHECK(s_future_evals == 1);
     CHECK(CC_CTX(task, waiter_ctx_t)->value == 0x67);
     CHECK(cc_task_ended(task));
 }

@@ -492,7 +492,7 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
         return CC_FALSE;
     }
 
-    if (value) *value = cc_future_value(future);
+    if (value) *value = cc_task_ret();
     return CC_TRUE;
 }
 

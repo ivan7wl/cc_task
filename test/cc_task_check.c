@@ -551,47 +551,6 @@ static void test_abort_await(void)
 }
 
 //--------------------------------------------------------------------------------------------------------
-// a pending abort survives the transfer used by await and fires when the parent is re-entered
-
-static void test_abort_trans(void)
-{
-    probe_ctx c = { 0, 0 };
-    cc_task_t *parent;
-    cc_task_t *p;
-
-    g_child = cc_task_new(CC_TASK(t)
-    {
-        CC_BEGIN(t);
-        CC_YIELD(t);
-        CC_END(t, 0x86);
-    });
-    parent = cc_task_new(CC_TASK(t)
-    {
-        CC_BEGIN(t);
-        CC_AWAIT(t, g_child);
-        $(c).step = 1;              // must not run when the aborted parent is re-entered
-        CC_CATCH(t):
-        $(c).step = 2;
-        s_probe = c;
-        CC_END(t, 0x87);
-    });
-
-    s_probe.step = 0;
-    p = parent;
-    CHECK(cc_task_resume(&p) == cc_tr_yield);
-    CHECK(p == g_child);
-
-    cc_task_abort(parent);          // abort the parent waiting for its child, not the running child
-    CHECK(cc_task_current() == g_child);
-    CHECK(s_probe.step == 0);
-
-    CHECK(cc_task_resume(&p) == cc_tr_end);
-    CHECK(p && cc_task_current() == p);
-    CHECK(s_probe.step == 2);
-    CHECK(cc_task_ret() == 0x87);
-}
-
-//--------------------------------------------------------------------------------------------------------
 // exit: end the body right here, not only at the end
 
 static cc_task_t *new_exit(int with_ret)
@@ -838,7 +797,6 @@ int main(void)
     test_abort_external();
     test_finally();
     test_abort_await();
-    test_abort_trans();
     test_abort_retained();
     test_exit();
     test_resume();

@@ -51,10 +51,9 @@
                                     case CC_LC_ABORT
 
 // leave the body early and still run CC_FINALLY(); CC_EXIT() does not
-// usage: CC_FINALIZE(t) or CC_FINALIZE(t, end_value)
-#define CC_FINALIZE(t, ...)         do                                                              \
+// usage: CC_FINALIZE(t)
+#define CC_FINALIZE(t)              do                                                              \
                                     {                                                               \
-                                        __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)\
                                         (t)->lc = CC_LC_FINALLY;                                    \
                                         goto CC_REDISP_;                                            \
                                     } while (0)

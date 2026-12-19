@@ -301,10 +301,9 @@ CC_EXIT(t, value);
 
 ```c
 CC_FINALIZE(t);
-CC_FINALIZE(t, value);
 ```
 
-提前结束当前任务，并进入 `CC_FINALLY():`。没有 `CC_FINALLY():` 时，效果与走到 `CC_END()` 相同。`value` 为可选结束值，规则和 `CC_END` 相同。`CC_EXIT()` 不会进入 `CC_FINALLY():`。
+提前结束当前任务，并进入 `CC_FINALLY():`。没有 `CC_FINALLY():` 时，效果与走到不带结束值的 `CC_END()` 相同。`CC_FINALIZE()` 不带结束值；有 `CC_FINALLY` 时，结束值由随后的 `CC_END` 决定。`CC_EXIT()` 不会进入 `CC_FINALLY():`。
 
 ### `CC_YIELD`
 
@@ -577,6 +576,22 @@ cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
 
 `t` 是有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改 `t`。
 
+### 上下文对齐
+
+`ctx` 的对齐是 LP64 下 8 字节，ILP32 下 4 字节。`CC_CTX()` 按这个对齐访问上下文。
+
+如果 `ctx` 里要放对齐要求更大的字段，调用者需要手动保证：手动排布字段并插入 padding，并给结构体加上 packed 属性，避免编译器按自然对齐重排或填充。任务对象本身的基址也要满足这些字段的对齐要求。
+
+以 ILP32 为例：任务头是 20 字节，`ctx` 紧随任务头排列，从偏移 20 开始。`stamp` 前需要插入 4 字节 `pad`，同时结构体必须为 packed 属性，才能保证 `stamp` 的对齐。
+
+```c
+typedef struct __attribute__((packed))
+{
+    cc_u32 pad;     // 任务偏移 20
+    cc_u64 stamp;   // 任务偏移 24
+} ctx_t;
+```
+
 ## 有栈任务
 
 有栈任务适合需要在普通函数调用链中挂起的代码。局部变量和嵌套调用帧会保留在独立栈上。任务体不要写 `CC_BEGIN()`、`CC_YIELD()`、`CC_AWAIT()` 这些无栈宏。函数返回时只能返回 `cc_tr_end`。仍用 `cc_task_resume()` 推动。
@@ -634,22 +649,6 @@ A: call B ...
 B: c = 11
 B: c = 12
 A: B return, code = 12
-```
-
-### 上下文对齐
-
-`ctx` 的对齐是 LP64 下 8 字节，ILP32 下 4 字节。`CC_CTX()` 按这个对齐访问上下文。
-
-如果 `ctx` 里要放对齐要求更大的字段，调用者需要手动保证：手动排布字段并插入 padding，并给结构体加上 packed 属性，避免编译器按自然对齐重排或填充。任务对象本身的基址也要满足这些字段的对齐要求。
-
-ILP32 下任务头是 20 字节，`ctx` 紧随任务头排列，从偏移 20 开始。`stamp` 前需要插入4字节 `pad`，同时结构体必须为 packed 属性，才能保证 `stamp` 的对齐。
-
-```c
-typedef struct __attribute__((packed))
-{
-    cc_u32 pad;     // 任务偏移 20
-    cc_u64 stamp;   // 任务偏移 24
-} ctx_t;
 ```
 
 ### `cc_tstack_is_stackful`

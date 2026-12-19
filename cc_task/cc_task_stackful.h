@@ -6,6 +6,7 @@
 // stackful coroutines in closure (block) and conventional function variants
 
 #include "cc_helper.h"
+#include "cc_pp.h"
 #include "cc_types.h"
 #include "cc_future.h"
 
@@ -96,9 +97,9 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
 #define cc_tstack_await(x, ...) _Generic((x),                                                       \
                                          cc_task_t *  : cc_tstack_await_task,                       \
                                          cc_future_t *: cc_tstack_await_future)                     \
-                                         ((x), (cc_uintptr *)(0 __VA_OPT__(, (__VA_ARGS__))))
+                                         ((x), CC_ARG_AT(1, ##__VA_ARGS__, (cc_uintptr *)CC_NULL))
 #else
-#define cc_tstack_await(x, ...) cc_tstack_await_task((x), (cc_uintptr *)(0 __VA_OPT__(, (__VA_ARGS__))))
+#define cc_tstack_await(x, ...) cc_tstack_await_task((x), CC_ARG_AT(1, ##__VA_ARGS__, (cc_uintptr *)CC_NULL))
 #endif // CC_CFG_FUTURE
 
 /** End with result ret from any depth; skipped frames are not unwound. */
