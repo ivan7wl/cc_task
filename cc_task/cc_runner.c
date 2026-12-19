@@ -523,7 +523,18 @@ static cc_tr_e _wake_owner(cc_task_t *runner)
 static cc_tr_e _post_down(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 {
     ret = _update_runner(runner, node, ret);
-    return ret == cc_tr_end ? cc_task_end(runner) : ret == cc_tr_any ? _wake_owner(runner) : ret;
+    if (ret == cc_tr_end)
+    {
+        return cc_task_end(runner);
+    }
+
+    // any still bubbles to the driver; only a join-any runner wakes its awaiter
+    if (ret == cc_tr_any && _runner_ctx(runner)->join_any)
+    {
+        return _wake_owner(runner);
+    }
+
+    return ret;
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -592,7 +603,8 @@ static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     run_node_t *outer = _detach_from_outer(runner);
     ret = _update_runner(runner, node, ret);
 
-    if (ret == cc_tr_any)
+    // any still bubbles to the driver; only a join-any runner wakes its awaiter
+    if (ret == cc_tr_any && _runner_ctx(runner)->join_any)
     {
         if (outer && runner->next)
         {
