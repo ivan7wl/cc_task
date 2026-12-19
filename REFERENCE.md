@@ -636,6 +636,22 @@ B: c = 12
 A: B return, code = 12
 ```
 
+### Context Alignment
+
+`ctx` is 8-byte aligned on LP64 and 4-byte aligned on ILP32. `CC_CTX()` accesses the context at that alignment.
+
+If `ctx` must hold fields with a stricter alignment requirement, the caller must guarantee that alignment by hand: arrange the fields manually, insert padding, and mark the struct with the packed attribute so the compiler does not reorder or pad it to natural alignment. The task object's base address must also satisfy the alignment of those fields.
+
+On ILP32 the task header is 20 bytes, and `ctx` is laid out immediately after the header, starting at offset 20. A 4-byte `pad` must be inserted before `stamp`, and the struct must be packed, to keep `stamp` aligned.
+
+```c
+typedef struct __attribute__((packed))
+{
+    cc_u32 pad;     // task offset 20
+    cc_u64 stamp;   // task offset 24
+} ctx_t;
+```
+
 ### `cc_tstack_is_stackful`
 
 ```c

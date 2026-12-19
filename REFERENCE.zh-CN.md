@@ -636,6 +636,22 @@ B: c = 12
 A: B return, code = 12
 ```
 
+### 上下文对齐
+
+`ctx` 的对齐是 LP64 下 8 字节，ILP32 下 4 字节。`CC_CTX()` 按这个对齐访问上下文。
+
+如果 `ctx` 里要放对齐要求更大的字段，调用者需要手动保证：手动排布字段并插入 padding，并给结构体加上 packed 属性，避免编译器按自然对齐重排或填充。任务对象本身的基址也要满足这些字段的对齐要求。
+
+ILP32 下任务头是 20 字节，`ctx` 紧随任务头排列，从偏移 20 开始。`stamp` 前需要插入4字节 `pad`，同时结构体必须为 packed 属性，才能保证 `stamp` 的对齐。
+
+```c
+typedef struct __attribute__((packed))
+{
+    cc_u32 pad;     // 任务偏移 20
+    cc_u64 stamp;   // 任务偏移 24
+} ctx_t;
+```
+
 ### `cc_tstack_is_stackful`
 
 ```c
