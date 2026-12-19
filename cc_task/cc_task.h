@@ -100,11 +100,22 @@ cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk);
 #endif // CC_CFG_TASK_BLOCK
 
 /** Run *t and return its cc_tr_e result; transfer/await may update *t.
- *  On cc_tr_end, *t is the final ended task that may be automatically freed. */
+ *  On cc_tr_end, *t is the final ended task that may be automatically freed.
+ *  Do not call from inside a task body; use cc_task_resume_nested(). */
 CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t)
 {
     cc_tr_e ret = cc_task_call(*t, *t, (*t)->ctx);
     *t = cc_task_current();
+    return ret;
+}
+
+/** Resume *t from inside a running task. Restores the outer current task. */
+CC_INLINE cc_tr_e cc_task_resume_nested(CC_INOUT cc_task_t **t)
+{
+    cc_task_t *prev = CC_PORT_CURRENT_TASK();
+    cc_tr_e    ret  = cc_task_call(*t, *t, (*t)->ctx);
+    *t = cc_task_current();
+    CC_PORT_SET_CURRENT_TASK(prev);
     return ret;
 }
 

@@ -382,9 +382,12 @@ static void _propagate_abort(cc_task_t *runner)
         cc_task_abort(node->task);
     }
 
-    cc_list_foreach(&ctx->wait, node, link)
+    while (!cc_list_is_empty(&ctx->wait, link))
     {
+        node = _list_pop(&ctx->wait);
         cc_task_abort(node->task);
+        node->state = run_state_ready; // already hooked, must not go through _ready_push()
+        cc_list_add_tail(&ctx->ready, node, link);
     }
 }
 

@@ -191,6 +191,16 @@ The return value is the run's `cc_tr_e` state. `cc_tr_end` means the chain has e
 
 `t` is a pointer-to-pointer used for both input and output. After transfer or await, `*t` is updated to the task that should be driven next. Do not pass `NULL` or a pointer to an automatically freed task. This return value is not the completion value saved by `CC_END()`.
 
+To drive another task chain from inside a task body, use `cc_task_resume_nested()`.
+
+### `cc_task_resume_nested`
+
+```c
+cc_tr_e cc_task_resume_nested(cc_task_t **t);
+```
+
+Resumes `*t` from inside a running task body. The semantics are the same as `cc_task_resume()`; before returning, the current-task slot is restored to the outer task from before the call, so the outer `cc_task_resume()` can still obtain its own chain head.
+
 ### `cc_task_abort`
 
 ```c
@@ -202,6 +212,8 @@ Marks a suspended, unfinished task so that its next `cc_task_resume()` jumps to 
 Stackless tasks should abort themselves with `CC_THROW_ON()`, not by calling `cc_task_abort()` from within a running body.
 
 Stackful tasks have no `CC_CATCH():` or `CC_FINALLY():`. After a suspended stackful task is marked, its suspension point `cc_tstack_yield()`, `cc_tstack_wait()`, or `cc_tstack_trans()` returns `CC_FALSE` on the next resume. The body can then detect the abort and clean up, for example with `goto cleanup;`. A stackful task can abort itself without `cc_task_abort()` by jumping directly to cleanup and returning `cc_tr_end`.
+
+When a parent task is awaiting a child, aborting the parent does not propagate down the await chain to the child. In a task-chain scenario, you can only abort and resume the task returned by the most recent `cc_task_resume()`, that is, the current chain head; you cannot abort a parent that is awaiting.
 
 ### `cc_task_ret`
 
@@ -860,7 +872,7 @@ for (;;)
 }
 ```
 
-`cc_task_abort(runner)` marks all tasks in the runner for abort. Afterward, the runner must still be resumed to drive the tasks through abort processing.
+`cc_task_abort(runner)` aborts every task in the runner and moves waiting tasks onto the ready queue. After the runner is resumed, those formerly waiting tasks are woken with abort. If those tasks were waiting on a future or another event, they must clean up themselves on paths such as `CC_CATCH`, for example with `cc_future_unlink()`.
 
 At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
 

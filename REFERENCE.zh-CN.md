@@ -191,6 +191,16 @@ cc_tr_e cc_task_resume(cc_task_t **t);
 
 `t` 是二级指针，既做输入也做输出。transfer 或 await 之后，`*t` 会改成当前应继续推动的任务。不要传入 `NULL`，也不要对已经自动释放的任务调用。这个返回值不是 `CC_END()` 保存的结束值。
 
+在任务体里要推动另一条任务链时，用 `cc_task_resume_nested()`。
+
+### `cc_task_resume_nested`
+
+```c
+cc_tr_e cc_task_resume_nested(cc_task_t **t);
+```
+
+在正在运行的任务体里恢复 `*t`。语义与 `cc_task_resume()` 相同；返回前会把 current 槽恢复成进入前的外层任务，因此外层的 `cc_task_resume()` 仍能拿到自己的链头。
+
 ### `cc_task_abort`
 
 ```c
@@ -202,6 +212,8 @@ void cc_task_abort(cc_task_t *t);
 无栈任务要中止自己，用 `CC_THROW_ON()`，不要在正在运行的任务体里调用 `cc_task_abort()`。
 
 有栈任务没有 `CC_CATCH():` 和 `CC_FINALLY():`，`cc_task_abort()` 标记一个挂起任务后，下次恢复时，挂起点 `cc_tstack_yield()`、`cc_tstack_wait()`、`cc_tstack_trans()` 返回 `CC_FALSE`；任务体由此可以判断该任务已被abort，并做对应的清理，比如 `goto cleanup;`。有栈任务要中止自己，不需要调用 `cc_task_abort()`，直接 `goto` 运行清理代码并返回 `cc_tr_end` 就行了。
+
+父任务 await 子任务时，abort 父任务不会沿 await 链向下传播到子任务。任务链场景下，只能 abort 并 resume 最近一次 `cc_task_resume()` 返回的那个任务，也就是当前链头，不能 abort 正在 await 的父任务。
 
 ### `cc_task_ret`
 
@@ -860,7 +872,7 @@ for (;;)
 }
 ```
 
-`cc_task_abort(runner)` 标记 runner 内的所有任务为 abort。标记后仍需恢复 runner 推动任务执行 abort。
+`cc_task_abort(runner)` 会 abort runner 内的所有任务，并把处于 wait 的任务移到就绪队列。之后恢复 runner，这些原先在 wait 的任务会以 abort 被唤醒。如果这些任务正在等待 future 或其他事件，需要在 `CC_CATCH` 等路径里自行清理，例如 `cc_future_unlink()`。
 
 创建时，每个任务必须尚未结束、未加入其他 runner，添加到 runner 中的任务不能重复。除当前任务外，输入任务还不能有后继任务。当前任务可以把自己加入新 runner，但创建后必须用 `CC_TRANS(t, runner)` 交出执行权。
 
