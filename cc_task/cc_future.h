@@ -88,13 +88,9 @@ do                                                                              
     {                                                                                               \
         cc_future_link(cc_future_, (t), (waiter));                                                  \
         CC_WAIT((t));                                                                               \
+        __VA_OPT__((__VA_ARGS__) = cc_task_ret();)                                                  \
     }                                                                                               \
-    if (CC_NARG(t, ##__VA_ARGS__) > 1)                                                              \
-    {                                                                                               \
-        cc_uintptr cc_ret_;                                                                         \
-        CC_UNUSED(cc_ret_);                                                                         \
-        (CC_ARG_AT(1, ##__VA_ARGS__, cc_ret_)) = cc_future_value(future);                           \
-    }                                                                                               \
+    else { __VA_OPT__((__VA_ARGS__) = cc_future_value(cc_future_);) }                               \
 } while (0)
 
 #else // CC_CFG_FUTURE

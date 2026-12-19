@@ -24,9 +24,9 @@ static void _future_list_init(cc_future_t *future)
     }
 }
 
-static void _future_wake_one(cc_future_t *future, cc_future_state_e state)
+static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_future_state_e state)
 {
-    cc_waiter_t *waiter = cc_list_first(&future->waiters);
+    cc_waiter_t *waiter = cc_list_first(waiters);
     cc_task_t   *task   = waiter->task;
 
     cc_future_unlink(waiter);
@@ -40,6 +40,7 @@ static void _future_wake_one(cc_future_t *future, cc_future_state_e state)
     {
         cc_task_abort(task);
     }
+    else CC_PORT_SET_TASK_RET(value); // use ret to pass future's value
 
     cc_task_call(task, task, task->ctx);
 }
@@ -56,11 +57,16 @@ static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_
     future->value = value;
     future->state = state;
 
+    cc_future_list_t wake;
+    cc_list_init(&wake, link);
+    cc_list_splice(&wake, &future->waiters, link);
+    cc_list_init(&future->waiters, link);
+
     cc_task_t *prev = cc_task_current();
 
-    while (!cc_list_is_empty(&future->waiters, link))
+    while (!cc_list_is_empty(&wake, link))
     {
-        _future_wake_one(future, state);
+        _future_wake_one(&wake, value, state);
     }
 
     CC_PORT_SET_CURRENT_TASK(prev);
