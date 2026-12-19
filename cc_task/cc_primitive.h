@@ -5,22 +5,17 @@
 
 // task body control primitives
 
-#include "cc_pp.h"
 #include "cc_port.h"
 
 //--------------------------------------------------------------------------------------------------------
 // body primitives
 
 // begin of the task body, jump to yield or wait location
-#define CC_BEGIN(t)                 CC_UNUSED(_); { CC_LC_RESUME((t)->lc)
+#define CC_BEGIN(t)                 CC_UNUSED(_); { CC_REDISP_: __attribute__((unused)); CC_LC_RESUME((t)->lc)
 
 // end of the task body, the optional end value goes to cc_task_ret()
 // usage: CC_END(t) or CC_END(t, end_value)
-#define CC_END(t, ...)              if (CC_NARG(t, ##__VA_ARGS__) > 1)                              \
-                                    {                                                               \
-                                        CC_PORT_SET_TASK_RET((cc_uintptr)(                          \
-                                            CC_ARG_AT(1, ##__VA_ARGS__, 0)));                       \
-                                    }                                                               \
+#define CC_END(t, ...)              __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)     \
                                     CC_LC_END((t)->lc);                                             \
                                     return cc_task_end((t)); }
 
@@ -29,11 +24,7 @@
 // CC_END() still has to close the body at the end
 #define CC_EXIT(t, ...)             do                                                              \
                                     {                                                               \
-                                        if (CC_NARG(t, ##__VA_ARGS__) > 1)                          \
-                                        {                                                           \
-                                            CC_PORT_SET_TASK_RET((cc_uintptr)(                      \
-                                                CC_ARG_AT(1, ##__VA_ARGS__, 0)));                   \
-                                        }                                                           \
+                                        __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)\
                                         return cc_task_end((t));                                    \
                                     } while (0)
 
@@ -43,7 +34,7 @@
 #define CC_THROW_ON(t, condition)   do if (CC_UNLIKELY(condition))                                  \
                                     {                                                               \
                                         cc_task_abort(t);                                           \
-                                        return cc_task_call((t), (t), (t)->ctx);                    \
+                                        goto CC_REDISP_;                                            \
                                     } while (0)
 
 // catch an abort from cc_task_abort() and CC_THROW_ON()
@@ -53,15 +44,20 @@
 // for self abort use CC_THROW_ON()
 #define CC_CATCH(t, ...)            do                                                              \
                                     {                                                               \
-                                        if (CC_NARG(t, ##__VA_ARGS__) > 1)                          \
-                                        {                                                           \
-                                            CC_PORT_SET_TASK_RET((cc_uintptr)(                      \
-                                                CC_ARG_AT(1, ##__VA_ARGS__, 0)));                   \
-                                        }                                                           \
+                                        __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)\
                                         (t)->lc = CC_LC_FINALLY;                                    \
-                                        return cc_task_call((t), (t), (t)->ctx);                    \
+                                        goto CC_REDISP_;                                            \
                                     } while (0);                                                    \
                                     case CC_LC_ABORT
+
+// leave the body early and still run CC_FINALLY(); CC_EXIT() does not
+// usage: CC_FINALIZE(t) or CC_FINALIZE(t, end_value)
+#define CC_FINALIZE(t, ...)         do                                                              \
+                                    {                                                               \
+                                        __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)\
+                                        (t)->lc = CC_LC_FINALLY;                                    \
+                                        goto CC_REDISP_;                                            \
+                                    } while (0)
 
 // run the following code on both normal completion and abort
 // usage: CC_FINALLY(t): place it after CC_CATCH() and before CC_END()
@@ -103,12 +99,7 @@
                                         cc_task_t *cc_child_ = (child);                             \
                                         cc_child_->next = (t);                                      \
                                         CC_TRANS((t), cc_child_);                                   \
-                                        if (CC_NARG(t, ##__VA_ARGS__) > 1)                          \
-                                        {                                                           \
-                                            cc_uintptr cc_ret_;                                     \
-                                            CC_UNUSED(cc_ret_);                                     \
-                                            (CC_ARG_AT(1, ##__VA_ARGS__, cc_ret_)) = cc_task_ret(); \
-                                        }                                                           \
+                                        __VA_OPT__((__VA_ARGS__) = cc_task_ret();)                  \
                                     } while (0)
 
 #endif // CC_PRIMITIVE_H

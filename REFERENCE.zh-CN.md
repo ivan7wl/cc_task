@@ -295,7 +295,16 @@ CC_EXIT(t);
 CC_EXIT(t, value);
 ```
 
-立刻结束，可以在任务体代码块中间任意位置使用，结束值的规则和 `CC_END` 相同。它不会进入 `CC_FINALLY`。
+立刻结束，可以在任务体代码块中间任意位置使用，结束值的规则和 `CC_END` 相同。它不会进入 `CC_FINALLY`。需要提前结束但仍走 `CC_FINALLY` 时，用 `CC_FINALIZE()`。
+
+### `CC_FINALIZE`
+
+```c
+CC_FINALIZE(t);
+CC_FINALIZE(t, value);
+```
+
+提前结束当前任务，并进入 `CC_FINALLY():`。没有 `CC_FINALLY():` 时，效果与走到 `CC_END()` 相同。`value` 为可选结束值，规则和 `CC_END` 相同。`CC_EXIT()` 不会进入 `CC_FINALLY():`。
 
 ### `CC_YIELD`
 
@@ -400,7 +409,7 @@ CC_FINALLY(t):
 
 同时有两个标签时，abort 先执行 `CC_CATCH`，再自然落入 `CC_FINALLY`；正常完成跳过 CATCH 代码，只执行 `CC_FINALLY`。没有 `CC_CATCH` 时，正常完成和 abort 都直接进入 `CC_FINALLY`。一个任务体最多写一个 `CC_FINALLY`。
 
-清理代码不能再次挂起或迁移。`CC_EXIT` 和直接 `return` 不会进入 `CC_FINALLY`，需要公共清理时必须通过正常控制流走到 `CC_END`。
+清理代码不能再次挂起或迁移。`CC_EXIT` 和直接 `return` 不会进入 `CC_FINALLY`。提前结束但仍要走公共清理时，用 `CC_FINALIZE()`。
 
 ```c
     CC_BEGIN(t);

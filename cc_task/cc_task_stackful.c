@@ -248,11 +248,6 @@ static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE con
 
 //--------------------------------------------------------------------------------------------------------
 
-cc_bool cc_tstack_is_stackful(const cc_task_t *t)
-{
-    return (t->flags & cc_tf_stackful) ? CC_TRUE : CC_FALSE;
-}
-
 cc_bool cc_tstack_is_running(const cc_task_t *t)
 {
     return CC_TSTACK((cc_task_t *)t)->running ? CC_TRUE : CC_FALSE;

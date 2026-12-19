@@ -19,7 +19,10 @@ extern "C" {
 // queries
 
 /** CC_TRUE if live t is stackful */
-cc_bool cc_tstack_is_stackful(const cc_task_t *t);
+CC_INLINE cc_bool cc_tstack_is_stackful(const cc_task_t *t)
+{
+    return (t->flags & cc_tf_stackful) ? CC_TRUE : CC_FALSE;
+}
 
 /** CC_TRUE if stackful t is currently running on its own stack */
 cc_bool cc_tstack_is_running(const cc_task_t *t);
@@ -93,9 +96,9 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
 #define cc_tstack_await(x, ...) _Generic((x),                                                       \
                                          cc_task_t *  : cc_tstack_await_task,                       \
                                          cc_future_t *: cc_tstack_await_future)                     \
-                                         ((x), CC_ARG_AT(1, ##__VA_ARGS__, (cc_uintptr *)CC_NULL))
+                                         ((x), (cc_uintptr *)(0 __VA_OPT__(, (__VA_ARGS__))))
 #else
-#define cc_tstack_await(x, ...) cc_tstack_await_task((x), CC_ARG_AT(1, ##__VA_ARGS__, (cc_uintptr *)CC_NULL))
+#define cc_tstack_await(x, ...) cc_tstack_await_task((x), (cc_uintptr *)(0 __VA_OPT__(, (__VA_ARGS__))))
 #endif // CC_CFG_FUTURE
 
 /** End with result ret from any depth; skipped frames are not unwound. */

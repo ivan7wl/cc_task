@@ -295,7 +295,16 @@ CC_EXIT(t);
 CC_EXIT(t, value);
 ```
 
-Ends immediately from anywhere in the task body. Completion values follow the same rules as `CC_END`. It does not enter `CC_FINALLY`.
+Ends immediately from anywhere in the task body. Completion values follow the same rules as `CC_END`. It does not enter `CC_FINALLY`. To end early and still run `CC_FINALLY`, use `CC_FINALIZE()`.
+
+### `CC_FINALIZE`
+
+```c
+CC_FINALIZE(t);
+CC_FINALIZE(t, value);
+```
+
+Ends the current task early and enters `CC_FINALLY():`. Without `CC_FINALLY():`, this is the same as reaching `CC_END()`. The optional `value` follows the same completion-value rules as `CC_END`. `CC_EXIT()` does not enter `CC_FINALLY():`.
 
 ### `CC_YIELD`
 
@@ -400,7 +409,7 @@ Runs the following code for both normal completion and abort. Place it after the
 
 When both handlers are present, abort runs `CC_CATCH` first and then falls through to `CC_FINALLY`; normal completion skips the CATCH body and runs only `CC_FINALLY`. Without `CC_CATCH`, both normal completion and abort enter `CC_FINALLY` directly. A task body can have at most one `CC_FINALLY`.
 
-Cleanup code must not suspend or transfer again. `CC_EXIT` and direct `return` bypass `CC_FINALLY`; use the normal control flow through `CC_END` when shared cleanup is required.
+Cleanup code must not suspend or transfer again. `CC_EXIT` and direct `return` bypass `CC_FINALLY`. To end early and still run shared cleanup, use `CC_FINALIZE()`.
 
 ```c
     CC_BEGIN(t);
