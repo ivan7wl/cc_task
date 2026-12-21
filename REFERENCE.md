@@ -427,18 +427,22 @@ A future waits for a single asynchronous operation to complete and allows multip
 ### `cc_future_resolve`
 
 ```c
-cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
+typedef void (*cc_future_cb)(cc_task_t *task, cc_tr_e ret, void *arg);
+
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
 ```
 
 Marks a `pending` future as `done`, stores `value`, then synchronously resumes all waiter tasks in waiting order. Returns `CC_TRUE` on the first completion; if the future is already `done` or `aborted`, returns `CC_FALSE` and leaves the state and the stored value unchanged.
 
+`cb` may be `NULL`. When it is not `NULL`, `cb` is called after each waiting task is resumed, so the caller can be notified. For example, the main loop `cc_task_resume(&chain)`s a task chain; after a task awaits a future, `cc_future_resolve()` continues to resume and drive that chain. If the chain then yields, `cb` can link the chain back to the main loop so the main loop can keep driving it.
+
 ### `cc_future_abort`
 
 ```c
-cc_bool cc_future_abort(cc_future_t *future);
+cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 ```
 
-Marks a `pending` future as `aborted`, unlinks and synchronously resumes all waiter tasks, making them enter the abort path. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed.
+Marks a `pending` future as `aborted`, unlinks and synchronously resumes all waiter tasks, making them enter the abort path. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed. The `cb` contract is the same as `cc_future_resolve()`.
 
 ### `cc_future_reset`
 

@@ -427,18 +427,22 @@ future 用于等待一次异步操作完成，并允许多个任务等待同一�
 ### `cc_future_resolve`
 
 ```c
-cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
+typedef void (*cc_future_cb)(cc_task_t *task, cc_tr_e ret, void *arg);
+
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
 ```
 
 把 `pending` 的 future 置为 `done`，保存 `value`，然后按等待顺序同步恢复所有 waiter 任务。首次完成返回 `CC_TRUE`；future 已经是 `done` 或 `aborted` 时返回 `CC_FALSE`，状态和原值不变。
 
+`cb` 可为 `NULL`。非 `NULL` 时，每恢复一个等待的任务后调用 `cb`，可用于通知调用者；比如主循环中 `cc_task_resume(&chain)` 一个任务链，任务 await future 后，`cc_future_resolve()` 会继续 resume 并推动任务链，如果此时任务链有 yield，可以通过 `cb` 将任务链重新链接回主循环，后续主循环就可以继续推动。
+
 ### `cc_future_abort`
 
 ```c
-cc_bool cc_future_abort(cc_future_t *future);
+cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 ```
 
-把 `pending` 的 future 置为 `aborted`，摘除并同步恢复所有 waiter 任务，让这些任务进入 abort 流程。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。
+把 `pending` 的 future 置为 `aborted`，摘除并同步恢复所有 waiter 任务，让这些任务进入 abort 流程。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。`cb` 的约定与 `cc_future_resolve()` 相同。
 
 ### `cc_future_reset`
 

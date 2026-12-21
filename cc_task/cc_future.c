@@ -24,7 +24,8 @@ static void _future_list_init(cc_future_t *future)
     }
 }
 
-static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_future_state_e state)
+static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_future_state_e state,
+                             CC_NULLABLE cc_future_cb cb, void *arg)
 {
     cc_waiter_t *waiter = cc_list_first(waiters);
     cc_task_t   *task   = waiter->task;
@@ -42,11 +43,17 @@ static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_fut
     }
     else CC_PORT_SET_TASK_RET(value); // use ret to pass future's value
 
-    cc_task_call(task, task, task->ctx);
+    if (cb)
+    {
+        cc_tr_e ret = cc_task_resume_nested(&task);
+        cb(task, ret, arg);
+    }
+    else cc_task_call(task, task, task->ctx);
 }
 
 // resolve future, then wake all waiters
-static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_state_e state)
+static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_state_e state,
+                               CC_NULLABLE cc_future_cb cb, void *arg)
 {
     _future_list_init(future);
     if (CC_UNLIKELY(future->state != cc_future_state_pending))
@@ -66,7 +73,7 @@ static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_
 
     while (!cc_list_is_empty(&wake, link))
     {
-        _future_wake_one(&wake, value, state);
+        _future_wake_one(&wake, value, state, cb, arg);
     }
 
     CC_PORT_SET_CURRENT_TASK(prev);
@@ -104,14 +111,15 @@ void cc_future_unlink(cc_waiter_t *waiter)
     waiter->task = CC_NULL;
 }
 
-cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value)
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value,
+                          CC_NULLABLE cc_future_cb cb, void *arg)
 {
-    return _future_resolve(future, value, cc_future_state_done);
+    return _future_resolve(future, value, cc_future_state_done, cb, arg);
 }
 
-cc_bool cc_future_abort(cc_future_t *future)
+cc_bool cc_future_abort(cc_future_t *future, CC_NULLABLE cc_future_cb cb, void *arg)
 {
-    return _future_resolve(future, 0, cc_future_state_aborted);
+    return _future_resolve(future, 0, cc_future_state_aborted, cb, arg);
 }
 
 cc_bool cc_future_reset(cc_future_t *future)

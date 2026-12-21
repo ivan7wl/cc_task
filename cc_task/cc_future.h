@@ -40,6 +40,8 @@ struct _cc_future_t
     cc_future_state_e state;
 };
 
+typedef void (*cc_future_cb)(cc_task_t *task, cc_tr_e ret, void *arg);
+
 //--------------------------------------------------------------------------------------------------------
 
 // internal: link waiter for task, called by CC_FUTURE_AWAIT
@@ -48,11 +50,14 @@ cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter
 /** Remove waiter from its future list, used on external task abort cleanup. */
 void cc_future_unlink(cc_waiter_t *waiter);
 
-/** Store value, mark done and resume all linked waiters. Returns CC_FALSE if resolved. */
-cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value);
+/** Store value, mark done and resume all linked waiters. Returns CC_FALSE if resolved.
+ *  cb may be NULL; otherwise it is called after each waiter is resumed. */
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value,
+                          CC_NULLABLE cc_future_cb cb, void *arg);
 
-/** Mark aborted and wake all linked waiters with abort semantics. Returns CC_FALSE if resolved. */
-cc_bool cc_future_abort(cc_future_t *future);
+/** Mark aborted and wake all linked waiters with abort semantics. Returns CC_FALSE if resolved.
+ *  cb may be NULL; otherwise it is called after each waiter is resumed. */
+cc_bool cc_future_abort(cc_future_t *future, CC_NULLABLE cc_future_cb cb, void *arg);
 
 /** Reset a done or aborted future back to pending for reuse, clearing its value.
  *  Returns CC_FALSE if the future is still pending (not completed yet). */
