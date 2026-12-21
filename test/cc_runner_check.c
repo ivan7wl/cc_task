@@ -697,10 +697,11 @@ static void test_abort_add(void)
     cc_task_t *late = cc_tconv_new(abort_yield_body, CC_NULL, 0);
     CHECK(late && cc_runner_add(runner, late) == CC_TRUE);
     CHECK(cc_task_aborted(late) == CC_TRUE);
+    // abort queued the WAIT member before the late task was added.
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
-    expect_trace("wA"); // abort-before-start enters cleanup without running the body
+    expect_trace("wW");
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
-    expect_trace("wAW");
+    expect_trace("wWA"); // abort-before-start enters cleanup without running the body
 }
 
 static cc_task_t *g_abort_running;
@@ -733,10 +734,11 @@ static void test_abort_running_runner(void)
     CHECK(cc_task_aborted(running) == CC_TRUE && cc_task_aborted(wait) == CC_TRUE);
     expect_trace("wr");
 
+    // abort queued the WAIT member before the running member yielded.
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_abort_running);
-    expect_trace("wrR");
+    expect_trace("wrW");
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
-    expect_trace("wrRW");
+    expect_trace("wrWR");
 }
 
 #if CC_CFG_TASK_STACKFUL

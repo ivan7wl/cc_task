@@ -123,7 +123,7 @@ Place the `cc_task/` subdirectory in your project and include `cc_task.h`.
 Clang is recommended because it supports blocks (`-fblocks`).
 
 ```shell
-clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
+clang -std=gnu11 -O2 -fblocks -DCC_CFG_RUNNER=0 -Icc_task -Wuninitialized -Werror=uninitialized \
     -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
     cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
     cc_task/cc_future.c cc_task/cc_port.c
@@ -132,7 +132,7 @@ clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
 With GCC or another compiler, use `-DCC_CFG_TASK_BLOCK=0` to disable closures, or modify `cc_config.h`.
 
 ```shell
-gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -Icc_task -Wuninitialized -Werror=uninitialized \
+gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -DCC_CFG_RUNNER=0 -Icc_task -Wuninitialized -Werror=uninitialized \
     your_app.c cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
     cc_task/cc_future.c cc_task/cc_port.c
 ```

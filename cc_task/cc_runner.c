@@ -424,7 +424,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     CC_PORT_SET_CURRENT_TASK(runner);
 
     // a member that was running when the runner was aborted is marked once it suspends
-    if (CC_UNLIKELY(cc_task_aborted(runner) && current && !cc_task_ended(current)))
+    if (CC_UNLIKELY(ret != cc_tr_end && cc_task_aborted(runner)))
     {
         cc_task_abort(current);
     }
@@ -433,7 +433,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     {
     case cc_tr_yield:
     case cc_tr_wait:
-        if (CC_UNLIKELY(CHK && (!current || current == runner || current->ext)))
+        if (CC_UNLIKELY(CHK && (current == runner || current->ext)))
         {
             _runner_bug("cc_runner: invalid continuation");
         }
@@ -450,7 +450,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
 
     case cc_tr_end:
-        if (CC_UNLIKELY(CHK && (!current || ctx->alive == 0)))
+        if (CC_UNLIKELY(CHK && ctx->alive == 0))
         {
             _runner_bug("cc_runner: invalid end state");
         }
@@ -474,7 +474,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_list_is_empty(&ctx->ready, link) ? cc_tr_wait : cc_tr_yield;
 
     case cc_tr_any:
-        if (CC_UNLIKELY(CHK && (!current || current == runner || current->ext ||
+        if (CC_UNLIKELY(CHK && (current == runner || current->ext ||
                                 current->fn != (void (*)(void))_runner_body)))
         {
             _runner_bug("cc_runner: invalid any continuation");
@@ -490,7 +490,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_tr_any;
 
     case cc_tr_error:
-        if (CC_UNLIKELY(CHK && (!current || current->ext)))
+        if (CC_UNLIKELY(CHK && current->ext))
         {
             _runner_bug("cc_runner: invalid error continuation");
         }

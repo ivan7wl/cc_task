@@ -123,7 +123,7 @@ A: B end, code = 12
 建议使用 clang 编译，因为 clang 支持 blocks 闭包（`-fblocks`）。
 
 ```shell
-clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
+clang -std=gnu11 -O2 -fblocks -DCC_CFG_RUNNER=0 -Icc_task -Wuninitialized -Werror=uninitialized \
     -Wconditional-uninitialized -Werror=conditional-uninitialized your_app.c \
     cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
     cc_task/cc_future.c cc_task/cc_port.c
@@ -132,7 +132,7 @@ clang -std=gnu11 -O2 -fblocks -Icc_task -Wuninitialized -Werror=uninitialized \
 如果使用 gcc 等其他编译器，需要用 `-DCC_CFG_TASK_BLOCK=0` 关闭闭包，或修改 `cc_config.h`。
 
 ```shell
-gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -Icc_task -Wuninitialized -Werror=uninitialized \
+gcc -std=gnu11 -O2 -DCC_CFG_TASK_BLOCK=0 -DCC_CFG_RUNNER=0 -Icc_task -Wuninitialized -Werror=uninitialized \
     your_app.c cc_task/cc_task.c cc_task/cc_task_conv.c cc_task/cc_task_stackful.c \
     cc_task/cc_future.c cc_task/cc_port.c
 ```

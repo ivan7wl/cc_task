@@ -23,6 +23,7 @@ typedef struct
     int          after;
     int          catches;
     int          finals;
+    cc_bool      yield_after;
 } waiter_ctx_t;
 
 static cc_tr_e single_eval_body(cc_task_t *t, void *_, void *ctx)
@@ -47,6 +48,10 @@ static cc_tr_e waiter_body(cc_task_t *t, void *_, void *ctx)
     CC_BEGIN(t);
     CC_FUTURE_AWAIT(t, c->future, &c->waiter, c->value);
     c->after++;
+    if (c->yield_after)
+    {
+        CC_YIELD(t);
+    }
     CC_CATCH(t):
     c->catches++;
     cc_future_unlink(&c->waiter);
@@ -90,6 +95,119 @@ static void test_multi_waiter(void)
     CHECK(cc_future_resolve(&s_future, 0x55, CC_NULL, CC_NULL) == CC_FALSE);
     CHECK(cc_future_value(&s_future) == 0x1234);
 }
+
+typedef struct
+{
+    int        count;
+    cc_task_t *task[2];
+    cc_tr_e    ret[2];
+} callback_log_t;
+
+static void record_callback(cc_task_t *task, cc_tr_e ret, void *arg)
+{
+    callback_log_t *log = (callback_log_t *)arg;
+    CHECK(cc_task_current() == CC_NULL);
+    CHECK(log->count < 2);
+    if (log->count >= 2)
+    {
+        return;
+    }
+    log->task[log->count] = task;
+    log->ret[log->count]  = ret;
+    log->count++;
+}
+
+static void test_resolve_callback(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *a = make_waiter(am, sizeof(am), &s_future);
+    cc_task_t *b = make_waiter(bm, sizeof(bm), &s_future);
+    CHECK(a && b);
+    if (!a || !b)
+    {
+        return;
+    }
+    CC_CTX(a, waiter_ctx_t)->yield_after = CC_TRUE;
+
+    cc_task_t *cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    cur = b;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    callback_log_t log = { 0 };
+    CHECK(cc_future_resolve(&s_future, 0x91, record_callback, &log) == CC_TRUE);
+    CHECK(log.count == 2 && log.task[0] == a && log.task[1] == b);
+    CHECK(log.ret[0] == cc_tr_yield && log.ret[1] == cc_tr_end);
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 1 && CC_CTX(b, waiter_ctx_t)->after == 1);
+    CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x91 && CC_CTX(b, waiter_ctx_t)->value == 0x91);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 0 && CC_CTX(b, waiter_ctx_t)->finals == 1);
+    CHECK(!cc_task_ended(a) && cc_task_ended(b));
+    CHECK(cc_task_current() == CC_NULL);
+
+    cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == a);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 1 && cc_task_ended(a));
+    CHECK(log.count == 2 && cc_task_current() == CC_NULL);
+}
+
+static void test_abort_callback(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *a = make_waiter(am, sizeof(am), &s_future);
+    cc_task_t *b = make_waiter(bm, sizeof(bm), &s_future);
+    CHECK(a && b);
+    if (!a || !b)
+    {
+        return;
+    }
+
+    cc_task_t *cur = a;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    cur = b;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    callback_log_t log = { 0 };
+    CHECK(cc_future_abort(&s_future, record_callback, &log) == CC_TRUE);
+    CHECK(log.count == 2 && log.task[0] == a && log.task[1] == b);
+    CHECK(log.ret[0] == cc_tr_end && log.ret[1] == cc_tr_end);
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 0 && CC_CTX(b, waiter_ctx_t)->after == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->catches == 1 && CC_CTX(b, waiter_ctx_t)->catches == 1);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 1 && CC_CTX(b, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(a) && cc_task_ended(b));
+    CHECK(cc_task_aborted(a) && cc_task_aborted(b));
+    CHECK(cc_future_aborted(&s_future) && cc_task_current() == CC_NULL);
+}
+
+#if CC_CFG_USE_MALLOC
+static void test_auto_free_callback(void)
+{
+    s_future = (cc_future_t){ 0 };
+    waiter_ctx_t init = { 0 };
+    init.future = &s_future;
+
+    cc_task_t *task = cc_tconv_new(waiter_body, &init, sizeof(init));
+    CHECK(task != CC_NULL);
+    if (!task)
+    {
+        return;
+    }
+
+    cc_task_t *cur = task;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+
+    callback_log_t log = { 0 };
+    CHECK(cc_future_resolve(&s_future, 0x92, record_callback, &log) == CC_TRUE);
+    CHECK(log.count == 1 && log.task[0] == task && log.ret[0] == cc_tr_end);
+    CHECK(cc_task_current() == CC_NULL);
+    // task has been automatically released; the callback only retains its identity.
+}
+#endif
 
 static void test_link_explicit_task(void)
 {
@@ -458,6 +576,11 @@ static void test_tstack_future_reset(void)
 int main(void)
 {
     test_multi_waiter();
+    test_resolve_callback();
+    test_abort_callback();
+#if CC_CFG_USE_MALLOC
+    test_auto_free_callback();
+#endif
     test_link_explicit_task();
     test_ready_before_await();
     test_future_presuspend_evaluation();

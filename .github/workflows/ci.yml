@@ -257,7 +257,7 @@ jobs:
             local flags=(
               -std=gnu11 -O2 -Wall -Wextra -Werror -fblocks -fno-builtin
               -DCC_CFG_TASK_BLOCK=1 -DCC_CFG_TASK_CONV=0 -DCC_CFG_USE_MALLOC=0
-              -DCC_CFG_FUTURE=0 -DCC_PORT_THREAD_LOCAL=
+              -DCC_CFG_FUTURE=0 -DCC_CFG_RUNNER=0 -DCC_PORT_THREAD_LOCAL=
               -Icc_task -fuse-ld=lld -nostdlib -static
             )
 
