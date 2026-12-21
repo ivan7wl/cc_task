@@ -53,7 +53,7 @@ typedef struct _cc_task_t
 | `next` | 后继任务。本任务结束时恢复它；没有后继时任务链结束 |
 | `lc` | 恢复点。`0` 是入口，`CC_LC_ABORT`（`0xFFFD`）表示已请求 abort，`CC_LC_FINALLY`（`0xFFFE`）是正常流程转入 finally 的内部状态，`CC_LC_DONE`（`0xFFFF`）表示已结束。 |
 | `ctx_size` | `ctx` 大小，单位字节，最大 65535。捕获变量或传统任务中指定的 `ctx` 上下文大小。 |
-| `flags` | `cc_tf_abort`：已请求 abort。`cc_tf_retain`：调用方提供的内存，结束时不释放。`cc_tf_stackful`：有栈任务标记 |
+| `flags` | `cc_tf_abort`：已请求 abort。`cc_tf_retain`：调用方提供的内存，结束时不释放。`cc_tf_stackful`：有栈任务标记。`cc_tf_runner`：runner 标记 |
 | `fn` | 保留给 block 的 invoke 槽，调用方不要直接写入 |
 | `ext` | 通用扩展上下文；没有库扩展占用时为 NULL |
 | `ctx` | 柔性数组，实际大小为 `ctx_size`。是捕获变量或传统任务的上下文。传统任务中可以用 `CC_CTX(t, type)` 访问 |
@@ -900,7 +900,7 @@ for (;;)
 }
 ```
 
-`cc_task_abort(runner)` 会 abort runner 内的所有任务，并把处于 wait 的任务移到就绪队列。之后恢复 runner，这些原先在 wait 的任务会以 abort 被唤醒。如果这些任务正在等待 future 或其他事件，需要在 `CC_CATCH` 等路径里自行清理，例如 `cc_future_unlink()`。
+`cc_task_abort(runner)` 会立刻 abort 整棵 runner 树中的任务，并把处于 wait 的任务移到就绪队列。之后恢复 runner，这些原先在 wait 的任务会以 abort 被唤醒。如果这些任务正在等待 future 或其他事件，需要在 `CC_CATCH` 等路径里自行清理，例如 `cc_future_unlink()`。
 
 创建时，每个任务必须尚未结束、未加入其他 runner，添加到 runner 中的任务不能重复。除当前任务外，输入任务还不能有后继任务。当前任务可以把自己加入新 runner，但创建后必须用 `CC_TRANS(t, runner)` 交出执行权。
 

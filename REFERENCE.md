@@ -53,7 +53,7 @@ typedef struct _cc_task_t
 | `next` | Continuation resumed when this task ends. The chain ends if there is no continuation. |
 | `lc` | Resume point. `0` is the entry, `CC_LC_ABORT` (`0xFFFD`) means abort requested, `CC_LC_FINALLY` (`0xFFFE`) is the internal normal-to-finally dispatch state, and `CC_LC_DONE` (`0xFFFF`) means ended. |
 | `ctx_size` | Size of `ctx` in bytes, up to 65535: captured-variable storage or a conventional task's explicit context size. |
-| `flags` | `cc_tf_abort`: abort requested. `cc_tf_retain`: caller-provided memory, not freed on completion. `cc_tf_stackful`: stackful task marker |
+| `flags` | `cc_tf_abort`: abort requested. `cc_tf_retain`: caller-provided memory, not freed on completion. `cc_tf_stackful`: stackful task marker. `cc_tf_runner`: runner marker |
 | `fn` | Reserved for the block invoke slot; callers must not write it directly. |
 | `ext` | Generic extension context; NULL unless a library extension owns it. |
 | `ctx` | Flexible array of `ctx_size` bytes holding captures or conventional-task context. Use `CC_CTX(t, type)` for conventional tasks. |
@@ -900,7 +900,7 @@ for (;;)
 }
 ```
 
-`cc_task_abort(runner)` aborts every task in the runner and moves waiting tasks onto the ready queue. After the runner is resumed, those formerly waiting tasks are woken with abort. If those tasks were waiting on a future or another event, they must clean up themselves on paths such as `CC_CATCH`, for example with `cc_future_unlink()`.
+`cc_task_abort(runner)` immediately aborts every task in the runner tree and moves waiting tasks onto the ready queue. After the runner is resumed, those formerly waiting tasks are woken with abort. If those tasks were waiting on a future or another event, they must clean up themselves on paths such as `CC_CATCH`, for example with `cc_future_unlink()`.
 
 At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
 

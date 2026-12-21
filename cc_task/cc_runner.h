@@ -30,6 +30,8 @@ typedef struct _cc_runner_any_t
     cc_bool    last; // CC_TRUE while no live tasks remain after this completion
 } cc_runner_any_t;
 
+void cc_runner_abort(cc_task_t *runner);
+
 /** Set the join-any mode of a runner that has not ended. */
 void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);
 

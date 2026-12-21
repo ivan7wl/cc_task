@@ -190,7 +190,7 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     // add current to runner, handover next
     runner->next     = self_task ? self_task->next : CC_NULL;
     runner->ctx_size = (cc_u16)(CC_OFFSETOF(runner_ctx_t, nodes) + (cc_size)n * sizeof(run_node_t));
-    runner->flags    = flags;
+    runner->flags    = flags | cc_tf_runner;
     runner->fn       = (void (*)(void))_runner_body;
     runner->ext      = CC_NULL;
     CC_LC_INIT(runner->lc);
@@ -366,14 +366,15 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 
 //--------------------------------------------------------------------------------------------------------
 
-static void _propagate_abort(cc_task_t *runner)
+void cc_runner_abort(cc_task_t *runner)
 {
-    if (CC_LIKELY(runner->lc != CC_LC_ABORT))
+    if (CC_UNLIKELY(CHK && (!runner || !(runner->flags & cc_tf_runner) || cc_task_ended(runner))))
     {
-        return;
+        _runner_bug("cc_runner: invalid abort");
     }
 
-    CC_LC_INIT(runner->lc);
+    runner->flags |= cc_tf_abort;
+
     runner_ctx_t *ctx = _runner_ctx(runner);
     run_node_t   *node;
 
@@ -421,6 +422,12 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 
     node->task = current; // track latest task on task chain, including the final ended task
     CC_PORT_SET_CURRENT_TASK(runner);
+
+    // a member that was running when the runner was aborted is marked once it suspends
+    if (CC_UNLIKELY(cc_task_aborted(runner) && current && !cc_task_ended(current)))
+    {
+        cc_task_abort(current);
+    }
 
     switch (ret)
     {
@@ -651,7 +658,6 @@ static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
     cc_task_t *runner = node->runner;
     cc_tconv_func fn  = node->original_fn;
 
-    _propagate_abort(runner); // a member can be resumed without entering runner body
     cc_list_del(node, link);
     task->fn  = (void (*)(void))fn;
     task->ext = CC_NULL;
@@ -675,7 +681,6 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
         return cc_task_end(runner);
     }
 
-    _propagate_abort(runner);
     if (cc_list_is_empty(&ctx->ready, link))
     {
         CC_PORT_SET_CURRENT_TASK(runner);

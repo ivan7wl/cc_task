@@ -75,8 +75,7 @@ cc_tr_e cc_task_end(cc_task_t *t)
 
     if (CC_UNLIKELY(t->flags & cc_tf_abort))
     {
-        up->flags |= cc_tf_abort;
-        up->lc     = CC_LC_ABORT;
+        cc_task_abort(up);
     }
 
     cc_task_free(t);
@@ -154,6 +153,14 @@ void cc_task_abort(cc_task_t *t)
     {
         return;
     }
+
+#if CC_CFG_RUNNER
+    if (CC_UNLIKELY(t->flags & cc_tf_runner))
+    {
+        cc_runner_abort(t); // walk the tree now; runner body does not use lc
+        return;
+    }
+#endif
 
     // only mark it here, the next resume enters the cleanup path
     t->flags |= cc_tf_abort;

@@ -224,10 +224,10 @@ static void test_runner_abort(void)
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
     cc_task_abort(runner);
-    CHECK(cc_task_aborted(runner) == CC_TRUE && cc_task_aborted(a) == CC_FALSE);
+    CHECK(cc_task_aborted(runner) == CC_TRUE && cc_task_aborted(a) == CC_TRUE);
     CHECK(CC_CTX(a, nm_ctx)->value == 0);
 
-    cur = a; // direct WAIT wake propagates the pending abort in resume_hook
+    cur = a; // wait member was already aborted and moved to ready
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
     CHECK(cc_task_aborted(a) == CC_TRUE);
     CHECK(CC_CTX(a, nm_ctx)->value == 0x51);
