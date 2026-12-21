@@ -247,6 +247,14 @@ cc_bool cc_task_aborted(cc_task_t *t);
 
 Returns `CC_TRUE` if abort has been requested for `t`, otherwise `CC_FALSE`. This flag is cleared after `cc_task_exec()` successfully replaces the task body.
 
+### `cc_task_clear_abort`
+
+```c
+void cc_task_clear_abort(cc_task_t *t);
+```
+
+Clears the abort flag on a running task `t` (and resets `lc` when it is `CC_LC_ABORT`). Use this in a stackless task's `CC_CATCH` handler or a stackful task's recovery path to handle and consume an abort so it does not propagate to the parent on completion and the task may suspend again normally.
+
 ### `CC_TASK_SIZE`
 
 ```c
@@ -898,7 +906,7 @@ for (;;)
 }
 ```
 
-`cc_task_abort(runner)` immediately aborts every task in the runner tree and moves waiting tasks onto the ready queue. After the runner is resumed, those formerly waiting tasks are woken with abort. If those tasks were waiting on a future or another event, they must clean up themselves on paths such as `CC_CATCH`, for example with `cc_future_unlink()`.
+`cc_task_abort(runner)` immediately aborts every task in the runner tree and moves waiting tasks onto the ready queue; after the runner is resumed, those tasks are woken with abort, and when the runner ends it also propagates abort to its awaiting parent. To cancel the remaining tasks in the group without marking the runner itself aborted (for example, cancelling losers after the first result arrives in join-any mode), use `cc_runner_cancel()`. Tasks that were waiting on a future or another event must clean up themselves on paths such as `CC_CATCH`, for example with `cc_future_unlink()`.
 
 At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
 
@@ -917,6 +925,20 @@ typedef struct _cc_runner_any_t
 ```
 
 `last` becomes `CC_FALSE` again when a task is added with `cc_runner_add()`, so the group can be extended after the last result was reported. `last == CC_TRUE` only means that no live child remains; the runner has not ended yet, so one more resume (or `CC_AWAIT`) is needed to end the runner.
+
+### `cc_runner_cancel`
+
+```c
+void cc_runner_cancel(cc_task_t *runner);
+```
+
+Immediately aborts every task in the runner tree and moves waiting tasks onto the ready queue without setting `cc_tf_abort` on `runner` itself; it is a no-op if the runner has already ended. When the runner ends, abort does not propagate to its awaiting parent. In a join-any race, after taking the first result, switch back to join-all and cancel to wait for the remaining tasks to clean up:
+
+```c
+cc_runner_set_join_any(runner, CC_FALSE);
+cc_runner_cancel(runner);
+CC_AWAIT(t, runner); // wait for remaining members to clean up without aborting t
+```
 
 ### `cc_runner_set_join_any`
 
@@ -994,7 +1016,7 @@ Array form of `cc_runner_init_n()`, where `tasks` points to `n` task pointers. A
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 ```
 
-Adds `task` to a `runner` that has not ended, returning `CC_TRUE` on success. `task` must not be the runner itself, the currently running task, or a task already managed by another runner; all other creation requirements apply. When adding to an aborted runner, the new task is immediately marked for abort.
+Adds `task` to a `runner` that has not ended, returning `CC_TRUE` on success. `task` must not be the runner itself, the currently running task, or a task already managed by another runner; all other creation requirements apply. When adding to an aborted or cancelled runner, the new task is immediately marked for abort.
 
 When adding a task, the runner preferentially reuses an internal node left by an ended task; if none is free, it allocates a node with `CC_PORT_MALLOC()`. Returns `CC_FALSE`, without modifying `task`, if the runner has ended, the task does not meet the requirements, the task count reaches the limit, or allocation fails. If external code adds a task while the runner is waiting, it must resume the runner again.
 

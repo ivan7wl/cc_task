@@ -32,6 +32,9 @@ typedef struct _cc_runner_any_t
 
 void cc_runner_abort(cc_task_t *runner);
 
+/** Abort all tasks in runner without marking runner itself aborted. No-op if already ended. */
+void cc_runner_cancel(cc_task_t *runner);
+
 /** Set the join-any mode of a runner that has not ended. */
 void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);
 
@@ -63,7 +66,7 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 
 /** Add a task into runner. Return CC_FALSE on failure.
  *  Input task must not already managed by any runner.
- *  A task added to an aborted runner is immediately marked for abort. */
+ *  A task added to an aborted or cancelled runner is immediately marked for abort. */
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 #endif // CC_CFG_USE_MALLOC

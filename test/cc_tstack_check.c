@@ -206,6 +206,66 @@ static void test_abort_before_start(void)
 }
 
 //--------------------------------------------------------------------------------------------------------
+// consume an abort, then yield and wait again on the same stack
+
+static cc_tr_e body_clear_abort(cc_task_t *t, void *_, void *ctx)
+{
+    ctx_t *c = (ctx_t *)ctx;
+
+    CC_UNUSED(_);
+
+    c->step = 1;
+    if (cc_tstack_wait())
+    {
+        return cc_tr_end;
+    }
+
+    c->step = 2;
+    cc_task_clear_abort(t);
+    if (!cc_tstack_yield())
+    {
+        c->step = 3; // the consumed abort must not be delivered again
+        return cc_tr_end;
+    }
+
+    c->step = 4;
+    if (!cc_tstack_wait())
+    {
+        c->step = 5;
+        return cc_tr_end;
+    }
+
+    c->step = 6;
+    return cc_tr_end;
+}
+
+static void test_clear_abort(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[2048];
+    cc_task_t *kept = cc_tstack_conv_init(mem, sizeof(mem), body_clear_abort, CC_NULL, sizeof(ctx_t));
+    cc_task_t *t    = kept;
+
+    CHECK(kept);
+    if (!kept)
+    {
+        return;
+    }
+
+    CHECK(cc_task_resume(&t) == cc_tr_wait);
+    CHECK(CTX(kept)->step == 1);
+    cc_task_abort(kept);
+
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    CHECK(CTX(kept)->step == 2 && cc_task_aborted(kept) == CC_FALSE);
+    CHECK(cc_task_resume(&t) == cc_tr_wait);
+    CHECK(CTX(kept)->step == 4 && cc_task_aborted(kept) == CC_FALSE);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(t && !cc_task_current());
+    CHECK(CTX(kept)->step == 6);
+    CHECK(cc_task_ended(kept) == CC_TRUE && cc_task_aborted(kept) == CC_FALSE);
+}
+
+//--------------------------------------------------------------------------------------------------------
 // a stackful body aborts itself with cc_task_abort(), then returns cc_tr_end
 
 static int s_self_abort_step;
@@ -989,6 +1049,7 @@ int main(void)
 {
     test_basic();
     test_abort();
+    test_clear_abort();
     test_abort_before_start();
     test_abort_inside();
     test_self_abort_parent();

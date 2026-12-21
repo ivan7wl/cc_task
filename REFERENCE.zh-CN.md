@@ -247,6 +247,14 @@ cc_bool cc_task_aborted(cc_task_t *t);
 
 已经对 `t` 请求过 abort 时返回 `CC_TRUE`，否则返回 `CC_FALSE`。`cc_task_exec()` 成功替换任务体后，这个标记会被清掉。
 
+### `cc_task_clear_abort`
+
+```c
+void cc_task_clear_abort(cc_task_t *t);
+```
+
+清除正在运行的任务 `t` 上的 abort 标记（并在 `lc` 为 `CC_LC_ABORT` 时将其复位）。用于在无栈任务的 `CC_CATCH` 或有栈任务的恢复路径中捕获并消化 abort：任务结束时不再向父任务传播 abort，后续也可以继续正常挂起。
+
 ### `CC_TASK_SIZE`
 
 ```c
@@ -898,7 +906,7 @@ for (;;)
 }
 ```
 
-`cc_task_abort(runner)` 会立刻 abort 整棵 runner 树中的任务，并把处于 wait 的任务移到就绪队列。之后恢复 runner，这些原先在 wait 的任务会以 abort 被唤醒。如果这些任务正在等待 future 或其他事件，需要在 `CC_CATCH` 等路径里自行清理，例如 `cc_future_unlink()`。
+`cc_task_abort(runner)` 会立刻 abort 整棵 runner 树中的任务，并把处于 wait 的任务移到就绪队列；之后恢复 runner，这些任务会以 abort 被唤醒，runner 结束时也会把 abort 传播给 await 它的父任务。如果只希望取消组内剩余任务、而不让 runner 自身向父任务传播 abort（例如 join-any 拿到首个结果后取消其余竞争任务），使用 `cc_runner_cancel()`。正在等待 future 或其他事件的任务，需要在 `CC_CATCH` 等路径里自行清理，例如 `cc_future_unlink()`。
 
 创建时，每个任务必须尚未结束、未加入其他 runner，添加到 runner 中的任务不能重复。除当前任务外，输入任务还不能有后继任务。当前任务可以把自己加入新 runner，但创建后必须用 `CC_TRANS(t, runner)` 交出执行权。
 
@@ -917,6 +925,20 @@ typedef struct _cc_runner_any_t
 ```
 
 上报最后一个结果后，再用 `cc_runner_add()` 添加任务会把 `last` 重新置为 `CC_FALSE`，任务组可以继续扩展。`last == CC_TRUE` 只表示组内已无存活任务，runner 仍未结束，必须再恢复（或 `CC_AWAIT`）一次让 runner 结束。
+
+### `cc_runner_cancel`
+
+```c
+void cc_runner_cancel(cc_task_t *runner);
+```
+
+立刻 abort 整棵 runner 树中的任务，并把处于 wait 的任务移到就绪队列，但不给 `runner` 本身设置 `cc_tf_abort` 标记；对已结束的 runner 调用不做任何事。因此 runner 结束时不会把 abort 传播给 await 它的父任务。在 join-any 竞速场景下拿到首个结果后，可配合切回 join-all 来等待剩余任务完成清理：
+
+```c
+cc_runner_set_join_any(runner, CC_FALSE);
+cc_runner_cancel(runner);
+CC_AWAIT(t, runner); // 等待组内剩余任务清理结束，且不 abort 当前任务 t
+```
 
 ### `cc_runner_set_join_any`
 
@@ -994,7 +1016,7 @@ cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tas
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 ```
 
-把 `task` 加入尚未结束的 `runner`，成功返回 `CC_TRUE`。`task` 不能是 runner 本身、当前正在运行的任务或已加入其他 runner 的任务，其余要求与创建时相同。向已 abort 的 runner 添加任务时，新任务会立即被标记为 abort。
+把 `task` 加入尚未结束的 `runner`，成功返回 `CC_TRUE`。`task` 不能是 runner 本身、当前正在运行的任务或已加入其他 runner 的任务，其余要求与创建时相同。向已 abort 或已 cancel 的 runner 添加任务时，新任务会立即被标记为 abort。
 
 添加时优先复用已结束任务留下的内部节点，没有空闲节点时通过 `CC_PORT_MALLOC()` 分配。runner 已结束、任务不满足要求、任务数达到上限或分配失败时返回 `CC_FALSE`，不修改 `task`。外部在 runner 等待时添加任务后，需要再次恢复 runner。
 

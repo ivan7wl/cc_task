@@ -574,6 +574,8 @@ static void test_init_and_invalid_creation(void)
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     CHECK(cc_task_ended(runner) == CC_TRUE);
     CHECK(!runner->ext);
+    cc_runner_cancel(runner); // ended runner: no-op, including no new abort flag
+    CHECK(cc_task_aborted(runner) == CC_FALSE);
 
     cc_task_t *c = cc_tconv_new(yield_a, CC_NULL, 0);
     cc_task_t *d = cc_tconv_new(yield_b, CC_NULL, 0);
@@ -741,6 +743,138 @@ static void test_abort_running_runner(void)
     expect_trace("wrWR");
 }
 
+static void test_cancel_ready_wait_add(void)
+{
+    reset_trace();
+    cc_task_t *ready = cc_tconv_new(abort_yield_body, CC_NULL, 0);
+    cc_task_t *wait  = cc_tconv_new(abort_wait_body, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_new(ready);
+    CHECK(ready && wait && runner);
+    CHECK(cc_runner_add(runner, wait) == CC_TRUE);
+
+    cc_task_t *cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    expect_trace("aw");
+
+    void (*wait_fn)(void) = wait->fn;
+    void *wait_ext = wait->ext;
+    cc_runner_cancel(runner);
+    cc_runner_cancel(runner); // repeated cancellation before cleanup is idempotent
+    CHECK(cc_task_aborted(runner) == CC_FALSE);
+    CHECK(cc_task_aborted(ready) == CC_TRUE && cc_task_aborted(wait) == CC_TRUE);
+    CHECK(wait->fn == wait_fn && wait->ext == wait_ext);
+    CHECK(!cc_task_current());
+
+    cc_task_t *late = cc_tconv_new(abort_yield_body, CC_NULL, 0);
+    CHECK(late && cc_runner_add(runner, late) == CC_TRUE);
+    CHECK(cc_task_aborted(late) == CC_TRUE);
+
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    expect_trace("awA");
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    expect_trace("awAW");
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("awAWA"); // the late task enters cleanup without running its body
+}
+
+static cc_task_t *g_cancel_running;
+
+static cc_tr_e cancel_running_wait_body(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('r');
+    cc_runner_cancel(g_cancel_running);
+    CHECK(cc_task_aborted(t) == CC_FALSE); // RUNNING is marked when it suspends
+    CC_WAIT(t);
+    mark('!');
+    CC_CATCH(t):
+    mark('R');
+    CC_END(t);
+}
+
+static void test_cancel_running_wait(void)
+{
+    reset_trace();
+    cc_task_t *running = cc_tconv_new(cancel_running_wait_body, CC_NULL, 0);
+    g_cancel_running  = cc_runner_new(running);
+    CHECK(running && g_cancel_running);
+
+    cc_task_t *cur = g_cancel_running;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_cancel_running);
+    CHECK(cc_task_aborted(g_cancel_running) == CC_FALSE);
+    CHECK(cc_task_aborted(running) == CC_TRUE);
+    expect_trace("r");
+
+    // A running member that waits after cancellation is requeued for cleanup.
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("rR");
+}
+
+static cc_tr_e cancel_recover_body(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('w');
+    CC_WAIT(t);
+    mark('!');
+    CC_CATCH(t):
+    mark('C');
+    cc_task_clear_abort(t);
+    CHECK(cc_task_aborted(t) == CC_FALSE);
+    CC_YIELD(t);
+    mark('c');
+    CC_WAIT(t);
+    mark('d');
+    CC_END(t);
+}
+
+static void test_cancel_recovery(void)
+{
+    reset_trace();
+    cc_task_t *task   = cc_tconv_new(cancel_recover_body, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_new(task);
+    CHECK(task && runner);
+
+    cc_task_t *cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
+    cc_runner_cancel(runner);
+    CHECK(cc_task_aborted(runner) == CC_FALSE && cc_task_aborted(task) == CC_TRUE);
+
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_aborted(task) == CC_FALSE);
+    expect_trace("wC");
+
+    // The consumed cancellation is not delivered again after either kind of suspension.
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
+    CHECK(cc_task_aborted(task) == CC_FALSE);
+    expect_trace("wCc");
+
+    cur = task; // externally wake the recovered WAIT member
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("wCcd");
+}
+
+static void test_cancel_nested(void)
+{
+    reset_trace();
+    g_child = cc_tconv_new(abort_wait_body, CC_NULL, 0);
+    g_inner = cc_runner_new(g_child);
+    cc_task_t *outer = cc_runner_new(g_inner);
+    CHECK(g_child && g_inner && outer);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("w");
+
+    cc_runner_cancel(outer);
+    CHECK(cc_task_aborted(outer) == CC_FALSE);
+    CHECK(cc_task_aborted(g_inner) == CC_TRUE && cc_task_aborted(g_child) == CC_TRUE);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("wW");
+}
+
 #if CC_CFG_TASK_STACKFUL
 static cc_tr_e runner_stack_body(cc_task_t *t, void *_, void *ctx)
 {
@@ -903,6 +1037,51 @@ static cc_tr_e any_owner(cc_task_t *t, void *_, void *ctx)
     CC_AWAIT(t, g_any_runner); // the last resume ends the runner
     mark('q');
     CC_END(t, 0xE9);
+}
+
+static cc_tr_e any_cancel_owner(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('p');
+    CC_AWAIT(t, g_any_runner);
+    cc_runner_get_any(g_any_runner, &g_any);
+    CHECK(g_any.ret == 0xB9 && g_any.seq == 0 && !g_any.last);
+    mark((char)('0' + g_any.seq));
+
+    cc_runner_set_join_any(g_any_runner, CC_FALSE);
+    cc_runner_cancel(g_any_runner);
+    CHECK(cc_task_aborted(g_any_runner) == CC_FALSE && cc_task_aborted(t) == CC_FALSE);
+    CC_AWAIT(t, g_any_runner); // join-all waits for the loser's cleanup
+    mark('q');
+    CC_CATCH(t):
+    mark('X'); // cancellation must not propagate through the runner to this owner
+    CC_FINALLY(t):
+    CC_END(t, 0xEA);
+}
+
+static void test_join_any_cancel_owner(void)
+{
+    reset_trace();
+    cc_task_t *winner = cc_tconv_new(any_yield_b, CC_NULL, 0);
+    cc_task_t *loser  = cc_tconv_new(abort_wait_body, CC_NULL, 0);
+    g_any_runner      = cc_runner_new(winner, loser);
+    CHECK(winner && loser && g_any_runner);
+    cc_runner_set_join_any(g_any_runner, CC_TRUE);
+
+    cc_task_t *owner = cc_tconv_new(any_cancel_owner, CC_NULL, 0);
+    CHECK(owner);
+
+    cc_task_t *cur = owner;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_any_runner);
+    expect_trace("pb");
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_any_runner);
+    expect_trace("pbw");
+
+    // The winner wakes the owner, which cancels and re-awaits the waiting loser.
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("pbwB0Wq");
+    CHECK(cc_task_ret() == 0xEA);
 }
 
 static void test_join_any_direct_resume(void)
@@ -1140,8 +1319,13 @@ int main(void)
     test_abort_nested_wait();
     test_abort_add();
     test_abort_running_runner();
+    test_cancel_ready_wait_add();
+    test_cancel_running_wait();
+    test_cancel_recovery();
+    test_cancel_nested();
     test_join_any_direct_resume();
     test_join_any_await_owner();
+    test_join_any_cancel_owner();
     test_join_any_await_external_wake();
     test_join_any_nested_external_wake();
     test_join_any_nested_bubble();

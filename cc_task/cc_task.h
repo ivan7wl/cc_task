@@ -149,6 +149,16 @@ CC_INLINE cc_bool cc_task_aborted(const cc_task_t *t)
     return (t->flags & cc_tf_abort) ? CC_TRUE : CC_FALSE;
 }
 
+/** Clear the abort flag on a running task so recovery does not propagate abort to its parent. */
+CC_INLINE void cc_task_clear_abort(cc_task_t *t)
+{
+    t->flags &= ~(cc_u32)cc_tf_abort;
+    if (t->lc == CC_LC_ABORT)
+    {
+        CC_LC_INIT(t->lc);
+    }
+}
+
 #ifdef __cplusplus
 }
 #endif

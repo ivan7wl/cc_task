@@ -532,6 +532,7 @@ static cc_task_t *new_catch_parent(void)
         CC_BEGIN(t);
         CC_AWAIT(t, g_abort_child);
         $(c).step = 1;     // skipped, the child aborted
+        s_probe = c;
         CC_CATCH(t):
         $(c).step = 2;
         s_probe = c;
@@ -550,6 +551,56 @@ static void test_abort_await(void)
     CHECK(p && !cc_task_current());
     CHECK(s_probe.step == 2);
     CHECK(cc_task_ret() == 0x83);
+}
+
+//--------------------------------------------------------------------------------------------------------
+// clear an abort in CC_CATCH, suspend during recovery, and do not abort the awaiting parent
+
+static int s_clear_abort_step;
+
+static cc_task_t *new_clear_abort_child(void)
+{
+    probe_ctx c = { 0, 0 };
+
+    return cc_task_new(CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        $(c).step = 1;
+        CC_WAIT(t);
+        $(c).step = 2;          // skipped by the abort
+        CC_CATCH(t):
+        $(c).step = 9;
+        cc_task_clear_abort(t);
+        CHECK(cc_task_aborted(t) == CC_FALSE);
+        CC_YIELD(t);            // recovery can suspend normally after clearing the abort
+        s_clear_abort_step = c.step;
+        CC_END(t, 0x84);
+    });
+}
+
+static void test_clear_abort(void)
+{
+    s_clear_abort_step = 0;
+    s_probe            = (probe_ctx){ 0, 0 };
+    g_abort_child = new_clear_abort_child();
+    cc_task_t *p   = new_catch_parent();
+    cc_task_t *cur = p;
+    CHECK(g_abort_child && p);
+    if (!g_abort_child || !p)
+    {
+        return;
+    }
+
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == g_abort_child);
+    cc_task_abort(g_abort_child);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_abort_child);
+    CHECK(cc_task_aborted(g_abort_child) == CC_FALSE);
+    CHECK(s_clear_abort_step == 0);
+
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(cur && !cc_task_current());
+    CHECK(s_clear_abort_step == 9);
+    CHECK(s_probe.step == 1);   // the parent resumes normally instead of entering CC_CATCH
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -799,6 +850,7 @@ int main(void)
     test_abort_external();
     test_finally();
     test_abort_await();
+    test_clear_abort();
     test_abort_retained();
     test_exit();
     test_resume();

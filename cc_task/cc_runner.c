@@ -13,8 +13,9 @@
 
 typedef enum _node_flag_e
 {
-    node_flag_none    = 0,
-    node_flag_dynamic = CC_BIT(0),
+    node_flag_none      = 0,
+    node_flag_dynamic   = CC_BIT(0),
+    node_flag_cancelled = CC_BIT(1),
 } node_flag_e;
 
 typedef enum _run_state_e
@@ -47,6 +48,7 @@ typedef struct _runner_ctx_t
     cc_u16          alive;
     cc_u16          capacity;
     cc_bool         join_any;
+    cc_bool         cancelled;
     run_node_t      nodes[];
 } runner_ctx_t;
 
@@ -121,7 +123,7 @@ static void _wait_push(cc_task_t *runner, run_node_t *node)
     cc_list_add_tail(&_runner_ctx(runner)->wait, node, link);
 }
 
-static void _attach_node(cc_task_t *runner, run_node_t *node, cc_task_t *task, node_flag_e flags)
+static void _attach_node(cc_task_t *runner, run_node_t *node, cc_task_t *task, cc_u8 flags)
 {
     node->task        = task;
     node->original_fn = CC_NULL;
@@ -204,9 +206,10 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     ctx->any.seq  = (cc_u16)-1;
     ctx->any.last = CC_FALSE;
 
-    ctx->alive    = (cc_u16)n;
-    ctx->capacity = (cc_u16)n;
-    ctx->join_any = CC_FALSE;
+    ctx->alive     = (cc_u16)n;
+    ctx->capacity  = (cc_u16)n;
+    ctx->join_any  = CC_FALSE;
+    ctx->cancelled = CC_FALSE;
 
     for (int i = 0; i < n; ++i)
     {
@@ -338,7 +341,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
     }
 
     run_node_t *node;
-    node_flag_e flags = node_flag_none;
+    cc_u8 flags = node_flag_none;
 
     if (cc_list_is_empty(&ctx->free, link))
     {
@@ -351,9 +354,10 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
     }
     else node = _list_pop(&ctx->free);
 
-    if (CC_UNLIKELY(cc_task_aborted(runner)))
+    if (CC_UNLIKELY(ctx->cancelled))
     {
         cc_task_abort(task);
+        flags |= node_flag_cancelled;
     }
 
     _attach_node(runner, node, task, flags);
@@ -366,6 +370,42 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 
 //--------------------------------------------------------------------------------------------------------
 
+void cc_runner_cancel(cc_task_t *runner)
+{
+    if (CC_UNLIKELY(CHK && (!runner || !(runner->flags & cc_tf_runner))))
+    {
+        _runner_bug("cc_runner: invalid cancel");
+    }
+
+    if (CC_UNLIKELY(cc_task_ended(runner)))
+    {
+        return;
+    }
+
+    runner_ctx_t *ctx = _runner_ctx(runner);
+    if (CC_UNLIKELY(ctx->cancelled))
+    {
+        return;
+    }
+    ctx->cancelled = CC_TRUE;
+
+    run_node_t *node;
+    cc_list_foreach(&ctx->ready, node, link)
+    {
+        node->flags |= node_flag_cancelled;
+        cc_task_abort(node->task);
+    }
+
+    while (!cc_list_is_empty(&ctx->wait, link))
+    {
+        node = _list_pop(&ctx->wait);
+        node->flags |= node_flag_cancelled;
+        cc_task_abort(node->task);
+        node->state = run_state_ready; // already hooked, must not go through _ready_push()
+        cc_list_add_tail(&ctx->ready, node, link);
+    }
+}
+
 void cc_runner_abort(cc_task_t *runner)
 {
     if (CC_UNLIKELY(CHK && (!runner || !(runner->flags & cc_tf_runner) || cc_task_ended(runner))))
@@ -374,22 +414,7 @@ void cc_runner_abort(cc_task_t *runner)
     }
 
     runner->flags |= cc_tf_abort;
-
-    runner_ctx_t *ctx = _runner_ctx(runner);
-    run_node_t   *node;
-
-    cc_list_foreach(&ctx->ready, node, link)
-    {
-        cc_task_abort(node->task);
-    }
-
-    while (!cc_list_is_empty(&ctx->wait, link))
-    {
-        node = _list_pop(&ctx->wait);
-        cc_task_abort(node->task);
-        node->state = run_state_ready; // already hooked, must not go through _ready_push()
-        cc_list_add_tail(&ctx->ready, node, link);
-    }
+    cc_runner_cancel(runner);
 }
 
 static void _retire_node(run_node_t *node)
@@ -423,10 +448,12 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     node->task = current; // track latest task on task chain, including the final ended task
     CC_PORT_SET_CURRENT_TASK(runner);
 
-    // a member that was running when the runner was aborted is marked once it suspends
-    if (CC_UNLIKELY(ret != cc_tr_end && cc_task_aborted(runner)))
+    // a member that was running when the runner was aborted/cancelled is marked once it suspends
+    if (CC_UNLIKELY(ret != cc_tr_end && ctx->cancelled && !(node->flags & node_flag_cancelled)))
     {
+        node->flags |= node_flag_cancelled;
         cc_task_abort(current);
+        ret = (ret == cc_tr_wait) ? cc_tr_yield : ret;
     }
 
     switch (ret)
