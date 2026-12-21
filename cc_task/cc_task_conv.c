@@ -67,9 +67,9 @@ cc_task_t *cc_tconv_init(void *mem, cc_size size, cc_tconv_func func,
     return _cc_tconv_init((cc_task_t *)mem, func, ctx, ctx_size, cc_tf_retain);
 }
 
-cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
-                      CC_NULLABLE const void *ctx, cc_size ctx_size)
+cc_tr_e cc_tconv_exec(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
+    cc_task_t *t = cc_task_current();
     if (CC_UNLIKELY(CHK && (cc_tstack_is_stackful(t) || ctx_size > t->ctx_size)))
     {
         return cc_tr_error; // stackful, or ctx does not fit: leave the task untouched

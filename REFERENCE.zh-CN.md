@@ -168,16 +168,16 @@ cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk);
 ### `cc_task_exec`
 
 ```c
-cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk);
+cc_tr_e cc_task_exec(cc_task_func blk);
 ```
 
-在任务 `t` 的内存上换一套闭包任务体，并立刻运行，返回新任务体的 `cc_tr_e`。不分配新的任务对象，而是复用 `t` 已有的内存空间。
+在当前无栈任务上换一套闭包任务体，并立刻运行，返回新任务体的 `cc_tr_e`。只能在当前无栈任务体里调用，成功后原任务体必须立刻 `return` 这个结果。不分配新的任务对象，而是复用当前任务已有的内存空间。
 
-以下情况返回 `cc_tr_error`，并且不修改 `t`：
+以下情况返回 `cc_tr_error`，并且不修改当前任务：
 
-- `t` 是有栈任务
+- 当前任务是有栈任务
 - 捕获不支持或大于 65535 字节
-- 新捕获区大于 `t` 现有的 `ctx` 容量
+- 新捕获区大于当前任务现有的 `ctx` 容量
 
 ### `cc_task_resume`
 
@@ -570,15 +570,14 @@ cc_task_t *cc_tconv_init(void *mem, cc_size size, cc_tconv_func func,
 ### `cc_tconv_exec`
 
 ```c
-cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
-                      const void *ctx, cc_size ctx_size);
+cc_tr_e cc_tconv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 ```
 
-在任务 `t` 的内存上换一个函数，并立刻运行，返回新任务体的 `cc_tr_e`。不分配新的任务对象。
+在当前无栈任务上换一个函数，并立刻运行，返回新任务体的 `cc_tr_e`。只能在当前无栈任务体里调用，成功后原任务体必须立刻 `return` 这个结果。不分配新的任务对象。
 
-`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于 `t` 现有的 `ctx` 容量。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
+`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
 
-`t` 是有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改 `t`。
+当前任务是有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改当前任务。
 
 ### 上下文对齐
 
@@ -696,16 +695,16 @@ cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk);
 ### `cc_tstack_exec`
 
 ```c
-cc_tr_e cc_tstack_exec(cc_task_t *t, cc_task_func blk);
+cc_tr_e cc_tstack_exec(cc_task_func blk);
 ```
 
-在任务 `t` 的内存上换一套闭包任务体，并立刻运行，返回新任务体的 `cc_tr_e`。不分配新的任务对象，而是复用 `t` 已有的内存空间。栈的容量不变。
+在当前有栈任务上换一套闭包任务体，并在同一栈上重新启动。只能在当前有栈任务体里调用。成功时不会返回到原任务体。不分配新的任务对象，栈的容量不变。
 
-以下情况返回 `cc_tr_error`，并且不修改 `t`：
+以下情况返回 `cc_tr_error`，并且不修改当前任务：
 
-- `t` 不是有栈任务，或正在运行
+- 当前任务不是正在运行的有栈任务
 - 捕获不支持或大于 65535 字节
-- 新捕获区大于 `t` 现有的 `ctx` 容量
+- 新捕获区大于当前任务现有的 `ctx` 容量
 
 ### `cc_tstack_conv_new`
 
@@ -732,15 +731,14 @@ cc_task_t *cc_tstack_conv_init(void *mem, cc_size size, cc_tconv_func func,
 ### `cc_tstack_conv_exec`
 
 ```c
-cc_tr_e cc_tstack_conv_exec(cc_task_t *t, cc_tconv_func func,
-                            const void *ctx, cc_size ctx_size);
+cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 ```
 
-在任务 `t` 的内存上换一个函数，并立刻运行，返回新任务体的 `cc_tr_e`。不分配新的任务对象，而是复用 `t` 已有的内存空间。栈的容量不变。
+在当前有栈任务上换一个函数，并在同一栈上重新启动。只能在当前有栈任务体里调用。成功时不会返回到原任务体。不分配新的任务对象，栈的容量不变。
 
-`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于 `t` 现有的 `ctx` 容量。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
+`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
 
-`t` 不是有栈任务、正在运行，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改 `t`。
+当前任务不是正在运行的有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改当前任务。
 
 ### `cc_tstack_yield`
 

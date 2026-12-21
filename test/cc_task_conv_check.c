@@ -141,38 +141,68 @@ static cc_tr_e exec_body(cc_task_t *t, void *_, void *ctx)
     CC_END(t, c->rc + 1);
 }
 
+static cc_tr_e exec_start(cc_task_t *t, void *_, void *ctx)
+{
+    conv_ctx replacement = { 20, 0x51 };
+
+    CC_UNUSED(_, ctx);
+    CC_BEGIN(t);
+    t->flags |= cc_tf_abort;                       // exec starts a fresh body, not the old abort
+    return cc_tconv_exec(exec_body, &replacement, sizeof(replacement));
+    CC_END(t);
+}
+
+static cc_tr_e exec_keep_ctx(cc_task_t *t, void *_, void *ctx)
+{
+    conv_ctx *c = (conv_ctx *)ctx;
+#if CC_CFG_RUNTIME_CHK
+    struct { cc_u8 data[sizeof(conv_ctx) + 1]; } too_big = {{ 0 }};
+#endif
+
+    CC_UNUSED(c);
+    CC_BEGIN(t);
+#if CC_CFG_RUNTIME_CHK
+    CHECK(cc_tconv_exec(body, &too_big, sizeof(too_big)) == cc_tr_error);
+#endif
+    return cc_tconv_exec(body, CC_NULL, 0);        // size 0 preserves ctx
+    CC_END(t);
+}
+
+static cc_tr_e exec_zero_ctx(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    return cc_tconv_exec(body, CC_NULL, sizeof(conv_ctx)); // NULL with nonzero size zeroes ctx
+    CC_END(t);
+}
+
 static void test_conv_exec(void)
 {
     static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(conv_ctx))];
     conv_ctx initial = { 2, 0x41 };
-    conv_ctx replacement = { 20, 0x51 };
-#if CC_CFG_RUNTIME_CHK
-    struct { cc_u8 data[sizeof(conv_ctx) + 1]; } too_big = {{ 0 }};
-#endif
-    cc_task_t *t = cc_tconv_init(mem, sizeof(mem), body, &initial, sizeof(initial));
+    cc_task_t *t = cc_tconv_init(mem, sizeof(mem), exec_start, &initial, sizeof(initial));
 
     CHECK(t);
-    t->flags |= cc_tf_abort;                       // exec starts a fresh body, not the old abort
-    CHECK(cc_tconv_exec(t, exec_body, &replacement, sizeof(replacement)) == cc_tr_end);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
     CHECK(cc_task_aborted(t) == CC_FALSE);
     CHECK(CTX(t)->step == 30);
     CHECK(cc_task_ret() == 0x52);
     CHECK(t->ctx_size == sizeof(conv_ctx));
 
-    CHECK(cc_tconv_exec(t, body, CC_NULL, 0) == cc_tr_yield); // size 0 preserves ctx
-    CHECK(CTX(t)->step == 31);
+    t = cc_tconv_init(mem, sizeof(mem), exec_keep_ctx, &initial, sizeof(initial));
+    CHECK(t);
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    CHECK(CTX(t)->step == 3);
     CHECK(cc_task_ended(t) == CC_FALSE);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(CTX(t)->step == 4);
+    CHECK(cc_task_ret() == 0x41);
 
-#if CC_CFG_RUNTIME_CHK
-    CHECK(cc_tconv_exec(t, body, &too_big, sizeof(too_big)) == cc_tr_error);
-#endif
-    CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end); // current body and ctx remain intact
-    CHECK(CTX(t)->step == 32);
-    CHECK(cc_task_ret() == 0x51);
-
-    CHECK(cc_tconv_exec(t, body, CC_NULL, sizeof(conv_ctx)) == cc_tr_yield);
-    CHECK(CTX(t)->step == 1);                     // NULL with nonzero size zeroes ctx
-    CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end);
+    t = cc_tconv_init(mem, sizeof(mem), exec_zero_ctx, &initial, sizeof(initial));
+    CHECK(t);
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    CHECK(CTX(t)->step == 1);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
     CHECK(CTX(t)->step == 2);
     CHECK(cc_task_ret() == 0);
     CHECK(cc_task_ended(t) == CC_TRUE);

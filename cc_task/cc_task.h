@@ -93,9 +93,9 @@ cc_task_t *cc_task_new(cc_task_func blk);
 /** Return mem as a retained task, or NULL if captures are unsupported or size < cc_task_size(blk). */
 cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk);
 
-/** Replace and run blk. Return the new body's result, or cc_tr_error without changing t
- *  if t is stackful or captures are unsupported/exceed capacity. */
-cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk);
+/** Replace current task and run blk. Return the new body's result, or cc_tr_error
+ *  if captures are unsupported/exceed capacity. */
+cc_tr_e cc_task_exec(cc_task_func blk);
 
 #endif // CC_CFG_TASK_BLOCK
 

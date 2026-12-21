@@ -26,11 +26,9 @@ cc_task_t *cc_tconv_new(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size
 cc_task_t *cc_tconv_init(void *mem, cc_size size, cc_tconv_func func,
                          CC_NULLABLE const void *ctx, cc_size ctx_size);
 
-/** Replace func and run. ctx_size 0 keeps ctx; otherwise copy ctx or zero-fill if NULL.
- *  Return the new body's result, or cc_tr_error without changing t if t is stackful
- *  or ctx_size > t->ctx_size. */
-cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
-                      CC_NULLABLE const void *ctx, cc_size ctx_size);
+/** Replace current task with func and run. ctx_size 0 keeps ctx; otherwise copy ctx or zero-fill if NULL.
+ *  Return the new body's result, or cc_tr_error if ctx_size > ctx capacity. */
+cc_tr_e cc_tconv_exec(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size);
 
 #endif // CC_CFG_TASK_CONV
 

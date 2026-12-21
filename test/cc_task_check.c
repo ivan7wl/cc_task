@@ -208,50 +208,52 @@ static void test_exec(void)
 {
     static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(big_ctx))];
     big_ctx big = {{ 0 }};
-    probe_ctx small = { 1, 0x21 };
     probe_ctx other = { 4, 0x31 };
-#if CC_CFG_RUNTIME_CHK
-    struct { cc_u8 pad[120]; } oversized = {{ 0 }};
-#endif
     cc_task_t *t = cc_task_init(mem, sizeof(mem), CC_TASK(t)
     {
+        probe_ctx small = { 1, 0x21 };
+#if CC_CFG_RUNTIME_CHK
+        struct { cc_u8 pad[120]; } oversized = {{ 0 }};
+#endif
         CC_BEGIN(t);
         $(big).pad[0] = 0x77;
-        CC_END(t, 0x20);
+#if CC_CFG_RUNTIME_CHK
+        CHECK(cc_task_exec(CC_TASK(t)
+        {
+            CC_BEGIN(t);
+            CC_END(t, oversized.pad[0]);
+        }) == cc_tr_error);                     // too large, current body is untouched
+#endif
+        return cc_task_exec(CC_TASK(t)
+        {
+            CC_BEGIN(t);
+            CC_END(t, small.rc);
+        });
+        CC_END(t);
     });
 
     CHECK(t != NULL);
-    CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end);
-    CHECK(cc_task_ret() == 0x20);
-    CHECK(t->ctx_size == sizeof(big_ctx));
-
-    CHECK(cc_task_exec(t, CC_TASK(t)
-    {
-        CC_BEGIN(t);
-        CC_END(t, small.rc);
-    }) == cc_tr_end);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
     CHECK(cc_task_ret() == 0x21);
-    CHECK(t->ctx_size == sizeof(big_ctx)); // smaller body does not shrink capacity
+    CHECK(t->ctx_size == sizeof(big_ctx));      // smaller body does not shrink capacity
 
-    cc_task_func next = CC_TASK(t)
+    t = cc_task_init(mem, sizeof(mem), CC_TASK(t)
     {
         CC_BEGIN(t);
-        $(other).step++;
-        CC_YIELD(t);
-        CC_END(t, other.rc);
-    };
-    CHECK(cc_task_exec(t, next) == cc_tr_yield);  // an ended task can be exec'd again
+        return cc_task_exec(CC_TASK(t)
+        {
+            CC_BEGIN(t);
+            $(other).step++;
+            CC_YIELD(t);
+            CC_END(t, other.rc);
+        });
+        CC_END(t);
+    });
+    CHECK(t != NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
     CHECK(cc_task_ended(t) == CC_FALSE);
     CHECK(CC_CTX(t, probe_ctx)->step == 5);
-
-#if CC_CFG_RUNTIME_CHK
-    CHECK(cc_task_exec(t, CC_TASK(t)
-    {
-        CC_BEGIN(t);
-        CC_END(t, oversized.pad[0]);
-    }) == cc_tr_error);                         // too large, current body is untouched
-#endif
-    CHECK(cc_task_call(t, t, t->ctx) == cc_tr_end);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
     CHECK(cc_task_ret() == 0x31);
     CHECK(cc_task_ended(t) == CC_TRUE);          // retained storage remains inspectable
 }

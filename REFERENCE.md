@@ -168,16 +168,16 @@ Initializes a task in caller-provided `mem` without running it immediately. On s
 ### `cc_task_exec`
 
 ```c
-cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk);
+cc_tr_e cc_task_exec(cc_task_func blk);
 ```
 
-Replaces the closure body in `t` and runs it immediately, returning the new body's `cc_tr_e`. No new task object is allocated; `t`'s existing storage is reused.
+Replaces the current stackless task's closure body and runs it immediately, returning the new body's `cc_tr_e`. Call it only from the current stackless task body, and return that result immediately on success. No new task object is allocated; the current task's existing storage is reused.
 
-Returns `cc_tr_error` without modifying `t` in these cases:
+Returns `cc_tr_error` without modifying the current task in these cases:
 
-- `t` is stackful.
+- The current task is stackful.
 - Captures are unsupported or exceed 65535 bytes.
-- The new capture area exceeds `t`'s existing ctx capacity.
+- The new capture area exceeds the current task's existing ctx capacity.
 
 ### `cc_task_resume`
 
@@ -570,15 +570,14 @@ Initializes a task in caller-provided `mem` without running it immediately. On s
 ### `cc_tconv_exec`
 
 ```c
-cc_tr_e cc_tconv_exec(cc_task_t *t, cc_tconv_func func,
-                      const void *ctx, cc_size ctx_size);
+cc_tr_e cc_tconv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 ```
 
-Replaces the function in `t` and runs it immediately, returning the new body's `cc_tr_e`. No new task object is allocated.
+Replaces the current stackless task's function and runs it immediately, returning the new body's `cc_tr_e`. Call it only from the current stackless task body, and return that result immediately on success. No new task object is allocated.
 
-`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed `t`'s current ctx capacity. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
+`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
 
-Returns `cc_tr_error` without modifying `t` if `t` is stackful or `ctx_size` exceeds its current capacity.
+Returns `cc_tr_error` without modifying the current task if it is stackful or `ctx_size` exceeds its current capacity.
 
 ### Context Alignment
 
@@ -696,16 +695,16 @@ Initializes a task in caller-provided `mem` without running it immediately. On s
 ### `cc_tstack_exec`
 
 ```c
-cc_tr_e cc_tstack_exec(cc_task_t *t, cc_task_func blk);
+cc_tr_e cc_tstack_exec(cc_task_func blk);
 ```
 
-Replaces the closure body in `t` and runs it immediately, returning the new body's `cc_tr_e`. No new task object is allocated; `t`'s existing storage and stack capacity are reused.
+Replaces the current stackful task's closure body and restarts it on the same stack. Call it only from the current stackful task body. Success does not return to the original body. No new task object is allocated, and the stack capacity is unchanged.
 
-Returns `cc_tr_error` without modifying `t` in these cases:
+Returns `cc_tr_error` without modifying the current task in these cases:
 
-- `t` is not stackful or is currently running.
+- The current task is not a running stackful task.
 - Captures are unsupported or exceed 65535 bytes.
-- The new capture area exceeds `t`'s existing ctx capacity.
+- The new capture area exceeds the current task's existing ctx capacity.
 
 ### `cc_tstack_conv_new`
 
@@ -732,15 +731,14 @@ Initializes a task in caller-provided `mem` without running it immediately. On s
 ### `cc_tstack_conv_exec`
 
 ```c
-cc_tr_e cc_tstack_conv_exec(cc_task_t *t, cc_tconv_func func,
-                            const void *ctx, cc_size ctx_size);
+cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 ```
 
-Replaces the function in `t` and runs it immediately, returning the new body's `cc_tr_e`. No new task object is allocated; `t`'s existing storage and stack capacity are reused.
+Replaces the current stackful task's function and restarts it on the same stack. Call it only from the current stackful task body. Success does not return to the original body. No new task object is allocated, and the stack capacity is unchanged.
 
-`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed `t`'s current ctx capacity. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
+`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
 
-Returns `cc_tr_error` without modifying `t` if `t` is not stackful, is currently running, or `ctx_size` exceeds its current capacity.
+Returns `cc_tr_error` without modifying the current task if it is not a running stackful task, or `ctx_size` exceeds its current capacity.
 
 ### `cc_tstack_yield`
 

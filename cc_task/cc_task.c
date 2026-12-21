@@ -124,9 +124,10 @@ cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk)
     return _cc_task_init((cc_task_t *)mem, n, blk, cc_tf_retain);
 }
 
-cc_tr_e cc_task_exec(cc_task_t *t, cc_task_func blk)
+cc_tr_e cc_task_exec(cc_task_func blk)
 {
-    cc_size n = _cc_ctx_bytes(blk);
+    cc_task_t *t = cc_task_current();
+    cc_size    n = _cc_ctx_bytes(blk);
     if (CC_UNLIKELY(CHK && (cc_tstack_is_stackful(t) || n == (cc_size)-1 || n > t->ctx_size)))
     {
         return cc_tr_error; // stackful, or ctx does not fit: leave the task untouched

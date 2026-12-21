@@ -229,13 +229,12 @@ static cc_task_t *_cc_tstack_init(cc_task_t *t, cc_size size, cc_tconv_func func
     return t;
 }
 
-static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size)
+static CC_NORETURN void _cc_tstack_exec(cc_task_t *t, cc_tconv_func func,
+                                        CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
     cc_tstack_t *ts = CC_TSTACK(t);
-    if (CC_UNLIKELY(CHK && ts->running)) // re-entry
-    {
-        return cc_tr_error;
-    }
+    void *owner = ts->saved;
+    void *discard;
 
     _cc_tstack_reset(ts, func); // the stack top stays at ts->stack + ts->size
 
@@ -243,7 +242,9 @@ static cc_tr_e _cc_tstack_exec(cc_task_t *t, cc_tconv_func func, CC_NULLABLE con
     CC_LC_INIT(t->lc);
     _cc_tstack_ctx_fill(t, ctx, ctx_size);
 
-    return cc_task_call(t, t, t->ctx);
+    cc_swap(&discard, owner, (void *)(cc_uintptr)cc_tr_trans);
+    CC_PORT_PANIC("cc_tstack_exec returned");
+    __builtin_unreachable();
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -310,10 +311,11 @@ cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk)
                            cc_tf_retain);
 }
 
-cc_tr_e cc_tstack_exec(cc_task_t *t, cc_task_func blk)
+cc_tr_e cc_tstack_exec(cc_task_func blk)
 {
-    cc_size task = cc_task_size(blk);
-    if (CC_UNLIKELY(CHK && (!cc_tstack_is_stackful(t) || task == 0)))
+    cc_task_t *t    = cc_task_current();
+    cc_size    task = cc_task_size(blk);
+    if (CC_UNLIKELY(CHK && (!cc_tstack_is_stackful(t) || !cc_tstack_is_running(t) || task == 0)))
     {
         return cc_tr_error;
     }
@@ -325,7 +327,8 @@ cc_tr_e cc_tstack_exec(cc_task_t *t, cc_task_func blk)
     }
 
     const cc_blk_t *src = (const cc_blk_t *)(const void *)blk;
-    return _cc_tstack_exec(t, (cc_tconv_func)src->invoke, src->ctx, n);
+    _cc_tstack_exec(t, (cc_tconv_func)src->invoke, src->ctx, n);
+    return cc_tr_error;
 }
 
 #endif // CC_CFG_TASK_BLOCK
@@ -359,15 +362,17 @@ cc_task_t *cc_tstack_conv_init(void *mem, cc_size size, cc_tconv_func func,
     return _cc_tstack_init((cc_task_t *)mem, size, func, ctx, ctx_size, cc_tf_retain);
 }
 
-cc_tr_e cc_tstack_conv_exec(cc_task_t *t, cc_tconv_func func,
-                            CC_NULLABLE const void *ctx, cc_size ctx_size)
+cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size)
 {
-    if (CC_UNLIKELY(CHK && (!cc_tstack_is_stackful(t) || ctx_size > t->ctx_size)))
+    cc_task_t *t = cc_task_current();
+    if (CC_UNLIKELY(CHK && (!cc_tstack_is_stackful(t) || !cc_tstack_is_running(t) ||
+                            ctx_size > t->ctx_size)))
     {
         return cc_tr_error;
     }
 
-    return _cc_tstack_exec(t, func, ctx, ctx_size);
+    _cc_tstack_exec(t, func, ctx, ctx_size);
+    return cc_tr_error;
 }
 
 //--------------------------------------------------------------------------------------------------------

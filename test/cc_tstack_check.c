@@ -748,7 +748,9 @@ static void test_trans_retain(void)
     CHECK(cc_task_ended(b) == CC_TRUE && CTX(b)->step == 1);
 
     bc = *CTX(b);
-    CHECK(cc_tstack_conv_exec(b, body_return, &bc, sizeof(bc)) == cc_tr_end);
+    CHECK(cc_tstack_conv_init(mb, sizeof(mb), body_return, &bc, sizeof(bc)) == b);
+    cur = b;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
     CHECK(cc_task_ended(b) == CC_TRUE && CTX(b)->step == 2);
 
     cur = a;
@@ -757,7 +759,7 @@ static void test_trans_retain(void)
 }
 
 //--------------------------------------------------------------------------------------------------------
-// exec: replace the body of a stopped task, keep the ctx capacity and the stack
+// exec: replace the current body, keep the ctx capacity and the stack
 
 static cc_tr_e body_exec(cc_task_t *t, void *_, void *ctx)
 {
@@ -775,17 +777,43 @@ static cc_tr_e body_exec(cc_task_t *t, void *_, void *ctx)
     cc_tstack_exit((cc_uintptr)c->step);
 }
 
-static void test_exec(void)
+static cc_tr_e body_exec_start(cc_task_t *t, void *_, void *ctx)
 {
-    ctx_t       initial = { 1, 0 };
-    ctx_t       repl    = { 5, 0 };
+    ctx_t repl = { 5, 0 };
 #if CC_CFG_RUNTIME_CHK
     struct { cc_u8 big[sizeof(ctx_t) + 16]; } too_big = {{ 0 }}; // more than ctx_size, pad included
 #endif
+
+    CC_UNUSED(t, _, ctx);
+    if (!cc_tstack_yield())
+    {
+        return cc_tr_end;
+    }
+
+#if CC_CFG_RUNTIME_CHK
+    CHECK(cc_tstack_conv_exec(body_exec, &too_big, sizeof(too_big)) == cc_tr_error);
+    CHECK(CTX(t)->step == 1);                       // rejected exec leaves the task untouched
+#endif
+    return cc_tstack_conv_exec(body_exec, &repl, sizeof(repl));
+}
+
+static cc_tr_e body_plain_exec(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(_, ctx);
+    CC_BEGIN(t);
+#if CC_CFG_RUNTIME_CHK
+    CHECK(cc_tstack_conv_exec(body_exec, CC_NULL, 0) == cc_tr_error);
+#endif
+    CC_END(t);
+}
+
+static void test_exec(void)
+{
+    ctx_t       initial = { 1, 0 };
     cc_task_t  *t;
     cc_task_t  *plain;
 
-    t = cc_tstack_conv_new(body_basic, &initial, sizeof(initial), 2048);
+    t = cc_tstack_conv_new(body_exec_start, &initial, sizeof(initial), 2048);
     CHECK(t);
     if (!t)
     {
@@ -793,14 +821,8 @@ static void test_exec(void)
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(CTX(t)->step == 2);
-
-#if CC_CFG_RUNTIME_CHK
-    CHECK(cc_tstack_conv_exec(t, body_exec, &too_big, sizeof(too_big)) == cc_tr_error);
-    CHECK(CTX(t)->step == 2);                       // rejected exec leaves the task untouched
-#endif
-
-    CHECK(cc_tstack_conv_exec(t, body_exec, &repl, sizeof(repl)) == cc_tr_yield);
+    CHECK(CTX(t)->step == 1);
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
     CHECK(CTX(t)->step == 15);                      // 5 + 10, ctx replaced
     CHECK(cc_tstack_canary_hit(t) == CC_FALSE);     // the mark was rewritten
 
@@ -809,13 +831,10 @@ static void test_exec(void)
     CHECK(s_exec_step == 25);
     CHECK(cc_task_ret() == 25);
 
-    plain = plain_new(body_exec, CC_NULL, sizeof(ctx_t));       // a plain task is rejected
+    plain = plain_new(body_plain_exec, CC_NULL, sizeof(ctx_t)); // a plain task is rejected
     CHECK(plain);
     CHECK(cc_tstack_is_stackful(plain) == CC_FALSE);            // and it says so
-#if CC_CFG_RUNTIME_CHK
-    CHECK(cc_tstack_conv_exec(plain, body_exec, CC_NULL, 0) == cc_tr_error);
-#endif
-    cc_task_free(plain);                         // still live: manual discard is allowed
+    CHECK(cc_task_resume(&plain) == cc_tr_end);
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -944,7 +963,11 @@ static void test_block(void)
         {
             return cc_tr_end;
         }
-        return cc_tr_end;
+        return cc_tstack_exec(CC_TASK(t) {
+            CC_UNUSED(t, _);
+            s_blk += 10;
+            return cc_tr_end;
+        });
     });
 
     CHECK(t);
@@ -954,11 +977,7 @@ static void test_block(void)
     }
 
     CHECK(cc_task_resume(&t) == cc_tr_yield);
-    CHECK(cc_tstack_exec(t, CC_TASK(t) {
-        CC_UNUSED(t, _);
-        s_blk += 10;
-        return cc_tr_end;
-    }) == cc_tr_end);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
     CHECK(s_blk == 11);
 }
 

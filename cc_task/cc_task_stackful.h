@@ -45,9 +45,8 @@ cc_task_t *cc_tstack_new(cc_size stack_size, cc_task_func blk);
  *  Return mem as a retained task, or NULL on invalid storage/captures. */
 cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk);
 
-/** Replace and run a suspended task. Return the new body's result, or cc_tr_error
- *  without changing t if running, not stackful, or captures are invalid/too large. */
-cc_tr_e cc_tstack_exec(cc_task_t *t, cc_task_func blk);
+/** Replace current task and run blk. Success does not return; cc_tr_error if captures are invalid/too large. */
+cc_tr_e cc_tstack_exec(cc_task_func blk);
 
 #endif // CC_CFG_TASK_BLOCK
 
@@ -62,11 +61,9 @@ cc_task_t *cc_tstack_conv_new(cc_tconv_func func, CC_NULLABLE const void *ctx,
 cc_task_t *cc_tstack_conv_init(void *mem, cc_size size, cc_tconv_func func,
                                CC_NULLABLE const void *ctx, cc_size ctx_size);
 
-/** Replace and run a suspended task. ctx_size 0 keeps ctx; otherwise copy ctx or zero-fill if NULL.
- *  Return the new body's result, or cc_tr_error without changing t if not stackful,
- *  running, or ctx_size > t->ctx_size. */
-cc_tr_e cc_tstack_conv_exec(cc_task_t *t, cc_tconv_func func,
-                            CC_NULLABLE const void *ctx, cc_size ctx_size);
+/** Replace current task with func and run. ctx_size 0 keeps ctx; otherwise copy ctx or zero-fill if NULL.
+ *  Success does not return; cc_tr_error if ctx_size > ctx capacity. */
+cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size ctx_size);
 
 //--------------------------------------------------------------------------------------------------------
 // stackful task control primitives
