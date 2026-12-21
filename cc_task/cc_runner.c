@@ -417,6 +417,25 @@ void cc_runner_abort(cc_task_t *runner)
     cc_runner_cancel(runner);
 }
 
+cc_tr_e cc_runner_schedule(CC_INOUT cc_task_t **runner, cc_size max_steps)
+{
+    cc_size steps = 0;
+
+    while (1)
+    {
+        cc_tr_e ret = cc_task_resume_nested(runner);
+        if (ret != cc_tr_yield)
+        {
+            return ret;
+        }
+
+        if (max_steps != 0 && ++steps >= max_steps)
+        {
+            return cc_tr_yield;
+        }
+    }
+}
+
 static void _retire_node(run_node_t *node)
 {
     cc_task_t *runner = node->runner;
@@ -567,7 +586,6 @@ static cc_tr_e _post_down(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_task_end(runner);
     }
 
-    // any still bubbles to the driver; only a join-any runner wakes its awaiter
     if (ret == cc_tr_any && _runner_ctx(runner)->join_any)
     {
         return _wake_owner(runner);
@@ -620,21 +638,21 @@ static cc_tr_e _bubble_result(run_node_t *outer, cc_tr_e ret)
     return outer ? _post_up(outer->runner, outer, ret) : ret;
 }
 
-// handoff runner->next to outer and hook it to post up, outer stays parked until then
-static cc_task_t *_handoff_next(run_node_t *outer, cc_task_t *runner, const char *what)
+static cc_tr_e _resume_next(run_node_t *outer, cc_task_t *next, const char *what)
 {
-    cc_task_t *next = runner->next;
     if (CC_UNLIKELY(CHK && (next->ext || !next->fn)))
     {
         _runner_bug(what);
     }
 
-    outer->task        = next;
-    outer->original_fn = (cc_tconv_func)next->fn;
-    next->fn           = (void (*)(void))_resume_hook;
-    next->ext          = outer;
-    _wait_push(outer->runner, outer);
-    return next;
+    if (!outer)
+    {
+        return cc_task_call(next, next, next->ctx);
+    }
+
+    outer->task = next;
+    cc_tr_e ret = cc_task_call(next, next, next->ctx);
+    return _post_up(outer->runner, outer, ret);
 }
 
 static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
@@ -642,34 +660,20 @@ static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
     run_node_t *outer = _detach_from_outer(runner);
     ret = _update_runner(runner, node, ret);
 
-    // any still bubbles to the driver; only a join-any runner wakes its awaiter
-    if (ret == cc_tr_any && _runner_ctx(runner)->join_any)
+    if (ret == cc_tr_any && _runner_ctx(runner)->join_any && runner->next)
     {
-        if (outer && runner->next)
-        {
-            // keep runner alive, handoff and hook next to post up
-            cc_task_t *next = _handoff_next(outer, runner, "cc_runner: invalid any continuation");
-            runner->next    = CC_NULL;
-            return cc_task_call(next, next, next->ctx); // no bubble up
-        }
-
-        if (runner->next)
-        {
-            return _wake_owner(runner);
-        }
+        cc_task_t *next = runner->next;
+        runner->next    = CC_NULL;
+        return _resume_next(outer, next, "cc_runner: invalid any continuation");
     }
 
     if (ret == cc_tr_end)
     {
-        if (outer && runner->next)
+        cc_task_t *next = cc_task_finish(runner);
+        if (next)
         {
-            // runner end and wake next, handoff and hook next to post up
-            _handoff_next(outer, runner, "cc_runner: invalid end continuation");
-            return cc_task_end(runner); // no bubble up
+            return _resume_next(outer, next, "cc_runner: invalid end continuation");
         }
-
-        // runner no handoff, end and bubble up
-        ret = cc_task_end(runner);
     }
 
     return _bubble_result(outer, ret);

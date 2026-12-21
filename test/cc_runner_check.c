@@ -1339,6 +1339,103 @@ static void test_join_any_disable_restores_join_all(void)
     expect_trace("abB");
 }
 
+//--------------------------------------------------------------------------------------------------------
+// bounded runner scheduling
+
+static void test_schedule_limits_and_any(void)
+{
+    reset_trace();
+    cc_task_t *runner = cc_runner_new(cc_tconv_new(yield_a, CC_NULL, 0),
+                                      cc_tconv_new(yield_b, CC_NULL, 0));
+    CHECK(runner != CC_NULL);
+
+    cc_task_t *cur = runner;
+    CHECK(cc_runner_schedule(&cur, 1) == cc_tr_yield && cur == runner && !cc_task_current());
+    expect_trace("a");
+    CHECK(cc_runner_schedule(&cur, 1) == cc_tr_yield && cur == runner && !cc_task_current());
+    expect_trace("ab");
+
+    // Two remaining resumes reach A then B; a non-yield result stops immediately.
+    CHECK(cc_runner_schedule(&cur, 2) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("abAB");
+    CHECK(cc_task_ret() == 0xB1);
+
+    reset_trace();
+    cc_task_t *a = cc_tconv_new(any_end_a, CC_NULL, 0);
+    cc_task_t *b = cc_tconv_new(any_yield_b, CC_NULL, 0);
+    runner = cc_runner_new(a, b);
+    CHECK(a && b && runner);
+    cc_runner_set_join_any(runner, CC_TRUE);
+
+    cur = runner;
+    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_any && cur == runner && !cc_task_current());
+    expect_trace("a");
+    cc_runner_get_any(runner, &g_any);
+    CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
+
+    // Unlimited scheduling crosses B's yield, then stops at its completion report.
+    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_any && cur == runner && !cc_task_current());
+    expect_trace("abB");
+    cc_runner_get_any(runner, &g_any);
+    CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && g_any.last);
+    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
+}
+
+static void test_schedule_wait(void)
+{
+    reset_trace();
+    cc_task_t *a = cc_tconv_new(wait_a, CC_NULL, 0);
+    cc_task_t *b = cc_tconv_new(wait_b, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_new(a, b);
+    CHECK(a && b && runner);
+
+    // The first member parks with another member ready; the second parks with none ready.
+    cc_task_t *cur = runner;
+    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_wait && cur == runner && !cc_task_current());
+    expect_trace("ax");
+
+    cc_runner_cancel(runner);
+    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("ax");
+}
+
+static cc_task_t *g_schedule_runner;
+static cc_tr_e    g_schedule_result;
+
+static cc_tr_e schedule_owner_body(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    mark('o');
+    g_schedule_result = cc_runner_schedule(&g_schedule_runner, 1);
+    CHECK(g_schedule_result == cc_tr_yield);
+    CHECK(cc_task_current() == t); // nested scheduling restores the outer running task
+    CC_YIELD(t);
+    mark('O');
+    CC_END(t, 0xF1);
+}
+
+static void test_schedule_nested(void)
+{
+    reset_trace();
+    g_schedule_runner = cc_runner_new(cc_tconv_new(yield_a, CC_NULL, 0));
+    cc_task_t *owner  = cc_tconv_new(schedule_owner_body, CC_NULL, 0);
+    CHECK(g_schedule_runner && owner);
+
+    cc_task_t *cur = owner;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == owner && !cc_task_current());
+    CHECK(g_schedule_result == cc_tr_yield);
+    expect_trace("oa");
+
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(cc_task_ret() == 0xF1);
+    expect_trace("oaO");
+
+    cur = g_schedule_runner;
+    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("oaOA");
+}
+
 #endif // CC_CFG_USE_MALLOC && CC_CFG_TASK_CONV
 
 int main(void)
@@ -1377,6 +1474,9 @@ int main(void)
     test_join_any_nested_bubble();
     test_join_any_add_clears_last();
     test_join_any_disable_restores_join_all();
+    test_schedule_limits_and_any();
+    test_schedule_wait();
+    test_schedule_nested();
 #if CC_CFG_TASK_STACKFUL
     test_stackful_member();
     test_stackful_abort();

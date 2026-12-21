@@ -941,6 +941,14 @@ cc_runner_cancel(runner);
 CC_AWAIT(t, runner); // 等待组内剩余任务清理结束，且不 abort 当前任务 t
 ```
 
+### `cc_runner_schedule`
+
+```c
+cc_tr_e cc_runner_schedule(cc_task_t **runner, cc_size max_steps);
+```
+
+在返回值为 `cc_tr_yield` 时连续推动 `*runner` 运行，直到返回非 `cc_tr_yield`（如 `cc_tr_wait`、`cc_tr_any`、`cc_tr_end`）或达到 `max_steps` 步为止；`max_steps == 0` 表示不限制步数。`*runner` 的更新规则与 `cc_task_resume()` 相同。
+
 ### `cc_runner_set_join_any`
 
 ```c

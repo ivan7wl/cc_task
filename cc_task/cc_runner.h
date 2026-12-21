@@ -11,7 +11,7 @@
 // set cc_runner_set_join_any() true, then CC_AWAIT or cc_task_resume() as normal.
 // On cc_tr_any or CC_AWAIT resumed, call cc_runner_get_any() for the completed task.
 // After last task completed, do one final CC_AWAIT or cc_task_resume() until cc_tr_end.
-// A nested join-any runner bubbles each report into the outer runner's slot.
+// A nested join-any runner bubbles reports only while the outer runner is also join-any.
 
 #include "cc_pp.h"
 #include "cc_types.h"
@@ -34,6 +34,10 @@ void cc_runner_abort(cc_task_t *runner);
 
 /** Abort all tasks in runner without marking runner itself aborted. No-op if already ended. */
 void cc_runner_cancel(cc_task_t *runner);
+
+/** Advance *runner repeatedly while it yields, up to max_steps (0 means unlimited).
+ *  Stops on a non-yield result or when max_steps is reached, updating *runner like cc_task_resume(). */
+cc_tr_e cc_runner_schedule(CC_INOUT cc_task_t **runner, cc_size max_steps);
 
 /** Set the join-any mode of a runner that has not ended. */
 void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);

@@ -941,6 +941,14 @@ cc_runner_cancel(runner);
 CC_AWAIT(t, runner); // wait for remaining members to clean up without aborting t
 ```
 
+### `cc_runner_schedule`
+
+```c
+cc_tr_e cc_runner_schedule(cc_task_t **runner, cc_size max_steps);
+```
+
+Repeatedly drives `*runner` while the result is `cc_tr_yield`, stopping on a non-yield result (such as `cc_tr_wait`, `cc_tr_any`, or `cc_tr_end`) or when `max_steps` steps have been executed; `max_steps == 0` means unlimited. `*runner` is updated in the same way as with `cc_task_resume()`.
+
 ### `cc_runner_set_join_any`
 
 ```c
