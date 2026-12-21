@@ -73,7 +73,7 @@ protothread 的 lc 保存的是行号。它的主要问题是**不连续**，各
 ```c
 typedef struct _cc_port_task_slot_t
 {
-    cc_task_t *current;    // task entered most recently on this thread
+    cc_task_t *current;    // task currently running on this thread
     cc_uintptr ret;        // last end value saved on this thread
 } cc_port_task_slot_t;
 
@@ -86,7 +86,7 @@ CC_PORT_THREAD_LOCAL cc_port_task_slot_t cc_port_task_slot_default;
 
 | 字段 | 作用 |
 |---|---|
-| `current` | 最后一次调用的任务，包括可能已自动释放的最终结束任务；若已自动释放则不能解引用 |
+| `current` | 当前正在运行的任务；没有任务在跑时为 `NULL` |
 | `ret` | `CC_END(t, value)`、`CC_EXIT(t, value)`、`cc_tstack_exit(value)` 中指定的可选的任务返回值。通过 `cc_task_ret()` 获取；注意该值有时效性，每次有任务结束时会被覆盖 |
 
 ### `cc_future_t` / `cc_waiter_t`
@@ -229,7 +229,7 @@ cc_uintptr cc_task_ret(void);
 cc_task_t *cc_task_current(void);
 ```
 
-返回当前线程最近运行的任务；尚未运行过任务时返回 `NULL`。任务结束后可能是已自动释放的最终任务，不能解引用。
+返回当前线程正在运行的任务；没有任务在跑时返回 `NULL`。
 
 ### `cc_task_ended`
 

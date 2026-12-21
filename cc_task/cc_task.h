@@ -54,7 +54,7 @@ CC_INLINE cc_tr_e cc_task_call(cc_task_t *t, void *_, void *ctx)
     CC_MUSTTAIL return ((cc_tconv_func)t->fn)(t, _, ctx);
 }
 
-// return the current task on this thread, or NULL
+// return the running task on this thread, or NULL
 CC_NULLABLE CC_INLINE cc_task_t *cc_task_current(void)
 {
     return CC_PORT_CURRENT_TASK();
@@ -105,7 +105,7 @@ cc_tr_e cc_task_exec(cc_task_func blk);
 CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t)
 {
     cc_tr_e ret = cc_task_call(*t, *t, (*t)->ctx);
-    *t = cc_task_current();
+    *t = CC_PORT_SET_CURRENT_TASK(CC_NULL);
     return ret;
 }
 
@@ -114,8 +114,7 @@ CC_INLINE cc_tr_e cc_task_resume_nested(CC_INOUT cc_task_t **t)
 {
     cc_task_t *prev = CC_PORT_CURRENT_TASK();
     cc_tr_e    ret  = cc_task_call(*t, *t, (*t)->ctx);
-    *t = cc_task_current();
-    CC_PORT_SET_CURRENT_TASK(prev);
+    *t = CC_PORT_SET_CURRENT_TASK(prev);
     return ret;
 }
 

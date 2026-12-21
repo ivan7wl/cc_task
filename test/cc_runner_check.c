@@ -75,7 +75,7 @@ static void test_ready_fifo(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("ab");
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abAB");
 }
 
@@ -95,7 +95,7 @@ static void test_ready_direct_resume(void)
     expect_trace("a");
 
     cur = a;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("aA");
     CHECK(cc_task_ended(a) == CC_TRUE && cc_task_ended(runner) == CC_TRUE);
     CHECK(!a->ext && !runner->ext);
@@ -148,7 +148,7 @@ static void test_wait_wake(void)
     expect_trace("axbc");
 
     cur = b;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("axbcy");
 }
 
@@ -194,7 +194,7 @@ static void test_await_migration(void)
     cur = g_child;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("axyzb");
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("axyzbc");
 }
 
@@ -230,7 +230,7 @@ static void test_nested_runner(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("aabA");
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("aabABN");
 }
 
@@ -261,7 +261,7 @@ static void test_nested_wait_end(void)
     cur = g_child;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
     expect_trace("pxyq");
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("pxyqr");
 }
 
@@ -276,7 +276,7 @@ static void test_nested_direct_child_wait_end(void)
     cc_task_t *cur = outer;
     CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
     cur = g_child;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("xy");
 }
 
@@ -331,7 +331,7 @@ static void test_nested_wait_yield_current(void)
         ret = cc_task_resume(&cur);
     }
     while (ret != cc_tr_end);
-    CHECK(cur && cc_task_current() == cur);
+    CHECK(cur && !cc_task_current());
     expect_trace("xydzDq");
 }
 
@@ -358,7 +358,7 @@ static void test_nested_ready_direct_resume(void)
     {
         ret = cc_task_resume(&cur);
     }
-    CHECK(ret == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(ret == cc_tr_end && cur && !cc_task_current());
     expect_trace("abAB");
 }
 
@@ -376,7 +376,7 @@ static void test_nested_ready_direct_end(void)
 
     // No await next: inner post_up ends itself, then bubbles end to outer.
     cur = inner;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("aA");
 }
 
@@ -404,7 +404,7 @@ static void test_nested_ready_direct_end_next(void)
 
     // With await next: next's hook takes over the upward post.
     cur = g_inner;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("aAn");
 }
 
@@ -443,14 +443,14 @@ static void test_trans_detaches_source(void)
     expect_trace("ax");
     cur = g_target;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("axyz");
 
     // The detached source retains its original fn/ext and remains independently
     // resumable, exactly as with ordinary cc_task_resume current-chain transfer.
     CHECK(!a->ext);
     cur = a;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("axyzT");
 }
 
@@ -503,7 +503,7 @@ static void test_add_reuses_inline_node(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield); // B end leaves one inline FREE node
     CHECK(cc_task_resume(&cur) == cc_tr_yield); // A adds C and yields
     CHECK(cc_task_resume(&cur) == cc_tr_yield); // C end
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("axbmc");
 }
 
@@ -545,7 +545,7 @@ static void test_self_inclusive_runner(void)
     expect_trace("ab");
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_runner);
     expect_trace("abx");
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abxcp");
     CHECK(cc_task_ret() == 0x97);
 }
@@ -571,7 +571,7 @@ static void test_init_and_invalid_creation(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     CHECK(cc_task_ended(runner) == CC_TRUE);
     CHECK(!runner->ext);
 
@@ -591,7 +591,7 @@ static void test_init_and_invalid_creation(void)
 #endif
     cur = managed;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == managed);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     cc_task_free(d);
 }
 
@@ -640,12 +640,12 @@ static void test_abort_ready_wait(void)
     CHECK(cc_task_aborted(runner) == CC_TRUE);
     CHECK(cc_task_aborted(ready) == CC_TRUE && cc_task_aborted(wait) == CC_TRUE);
     CHECK(wait->fn == wait_fn && wait->ext == wait_ext); // marking does not wake WAIT
-    CHECK(cc_task_current() == runner);
+    CHECK(!cc_task_current());
     expect_trace("aw");
 
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("awA");
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("awAW");
 }
 
@@ -679,7 +679,7 @@ static void test_abort_nested_wait(void)
     CHECK(cc_task_aborted(g_child) == CC_TRUE && cc_task_aborted(parent) == CC_FALSE);
     expect_trace("w");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("wWP");
 }
 
@@ -699,7 +699,7 @@ static void test_abort_add(void)
     CHECK(cc_task_aborted(late) == CC_TRUE);
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("wA"); // abort-before-start enters cleanup without running the body
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("wAW");
 }
 
@@ -735,7 +735,7 @@ static void test_abort_running_runner(void)
 
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_abort_running);
     expect_trace("wrR");
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("wrRW");
 }
 
@@ -777,7 +777,7 @@ static void test_stackful_member(void)
     CHECK(cc_tstack_is_stackful(task) == CC_TRUE && task->ext);
 
     cur = task;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("stu");
     CHECK(cc_task_ret() == 0x57);
 }
@@ -794,7 +794,7 @@ static void test_stackful_abort(void)
     CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner);
     cc_task_abort(runner);
     CHECK(cc_task_aborted(task) == CC_TRUE);
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("st"); // wait task is moved to ready and cc_tstack_wait() returns false
 }
 #endif // CC_CFG_TASK_STACKFUL
@@ -828,7 +828,7 @@ static void test_add_allocates_when_free_empty(void)
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_yield);
     CHECK(cc_task_resume(&cur) == cc_tr_yield); // dynamic C ends and is freed
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("amb");
 }
 
@@ -932,7 +932,7 @@ static void test_join_any_direct_resume(void)
     CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && g_any.last);
 
     // the last completion does not end the runner, one more resume does
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
 }
 
 static void test_join_any_await_owner(void)
@@ -953,7 +953,7 @@ static void test_join_any_await_owner(void)
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == g_any_runner);
     expect_trace("pa0b");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("pa0bB1q");
     CHECK(g_any_count == 2);
     CHECK(g_any_list[0].task == a && g_any_list[0].ret == 0xA9 &&
@@ -982,7 +982,7 @@ static void test_join_any_await_external_wake(void)
 
     // an external wake of the member delivers the last result and ends the group
     cur = g_any_child;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("pwW0q");
     CHECK(g_any_count == 1);
     CHECK(g_any_list[0].task == g_any_child && g_any_list[0].ret == 0xC9 &&
@@ -1013,7 +1013,7 @@ static void test_join_any_nested_external_wake(void)
 
     // the external wake hands inner->next off to outer and keeps inner alive
     cur = g_any_child;
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("pwW0q");
     CHECK(g_any_count == 1);
     CHECK(g_any_list[0].task == g_any_child && g_any_list[0].ret == 0xC9 &&
@@ -1056,7 +1056,7 @@ static void test_join_any_nested_bubble(void)
     CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && !g_any.last);
 
     // the inner runner still needs its final resume, which the outer drives as well
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abB");
     CHECK(cc_task_ended(outer) == CC_TRUE && cc_task_ended(inner) == CC_TRUE);
 }
@@ -1084,7 +1084,7 @@ static void test_join_any_add_clears_last(void)
     cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == added && g_any.ret == 0xD9 && g_any.seq == 1 && g_any.last);
 
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("am");
 }
 
@@ -1109,7 +1109,7 @@ static void test_join_any_disable_restores_join_all(void)
     cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
 
-    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && cc_task_current() == cur);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abB");
 }
 

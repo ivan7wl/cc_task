@@ -73,7 +73,7 @@ A per-thread slot containing both the current task and the most recent completio
 ```c
 typedef struct _cc_port_task_slot_t
 {
-    cc_task_t *current;    // task entered most recently on this thread
+    cc_task_t *current;    // task currently running on this thread
     cc_uintptr ret;        // last end value saved on this thread
 } cc_port_task_slot_t;
 
@@ -86,7 +86,7 @@ For environments without thread-local storage, define `CC_PORT_THREAD_LOCAL` as 
 
 | Field | Purpose |
 |---|---|
-| `current` | Most recently entered task, including the final ended task that may be automatically freed. Do not dereference an auto-freed pointer. |
+| `current` | Task currently running on this thread, or `NULL` when no task is running. |
 | `ret` | Optional completion value set by `CC_END(t, value)`, `CC_EXIT(t, value)`, or `cc_tstack_exit(value)`, obtained with `cc_task_ret()`. This value is transient and is overwritten whenever a task ends. |
 
 ### `cc_future_t` / `cc_waiter_t`
@@ -229,7 +229,7 @@ Returns the most recently saved task completion value on this thread. Tasks set 
 cc_task_t *cc_task_current(void);
 ```
 
-Returns the task most recently run on this thread, or `NULL` before any task has run. On `cc_tr_end`, this is the final ended task that may be automatically freed; do not dereference it in that case.
+Returns the task currently running on this thread, or `NULL` when no task is running.
 
 ### `cc_task_ended`
 
