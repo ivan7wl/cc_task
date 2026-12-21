@@ -73,6 +73,9 @@ CC_INLINE void cc_task_free(cc_task_t *t)
 #endif
 }
 
+// finish/free t and return its parent task (or NULL)
+cc_task_t *cc_task_finish(cc_task_t *t);
+
 // finish/free t, resume its parent, and return the resulting cc_tr_e; end value via cc_task_ret()
 cc_tr_e cc_task_end(cc_task_t *t);
 

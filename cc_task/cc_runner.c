@@ -705,7 +705,12 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 
     if (CC_UNLIKELY(ctx->alive == 0)) // final resume after join-any's last complete
     {
-        return cc_task_end(runner);
+        cc_task_t *up = cc_task_finish(runner);
+        if (!up)
+        {
+            return cc_tr_end;
+        }
+        CC_MUSTTAIL return cc_task_call(up, up, up->ctx);
     }
 
     if (cc_list_is_empty(&ctx->ready, link))

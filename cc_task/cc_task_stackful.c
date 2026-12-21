@@ -114,7 +114,12 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
     void *sp = ts->saved; // my own resume point, NULL before the first run
     if (CC_UNLIKELY(t->lc == CC_LC_ABORT && !sp))
     {
-        return cc_task_end(t); // aborted before it ever ran, nothing to unwind
+        cc_task_t *up = cc_task_finish(t); // aborted before it ever ran, nothing to unwind
+        if (!up)
+        {
+            return cc_tr_end;
+        }
+        CC_MUSTTAIL return cc_task_call(up, up, up->ctx);
     }
 
     ts->running = CC_TRUE;
@@ -138,7 +143,12 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
         cc_task_t *done = cc_task_current();
 
         // running is false and execution is back on the owner stack
-        return cc_task_end(done);
+        cc_task_t *up = cc_task_finish(done);
+        if (!up)
+        {
+            return cc_tr_end;
+        }
+        CC_MUSTTAIL return cc_task_call(up, up, up->ctx);
     }
 
     return code;

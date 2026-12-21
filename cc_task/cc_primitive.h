@@ -13,11 +13,21 @@
 // begin of the task body, jump to yield or wait location
 #define CC_BEGIN(t)                 CC_UNUSED(_); { CC_REDISP_: __attribute__((unused)); CC_LC_RESUME((t)->lc)
 
+// internal: finish t and tail-call its parent directly from the 3-arg task body
+#define CC_RETURN_END_(t)           do                                                              \
+                                    {                                                               \
+                                        cc_task_t *cc_up_ = cc_task_finish((t));                    \
+                                        if (!cc_up_) { return cc_tr_end; }                          \
+                                        return cc_task_call(cc_up_, cc_up_, cc_up_->ctx);           \
+                                    } while (0)
+
 // end of the task body, the optional end value goes to cc_task_ret()
 // usage: CC_END(t) or CC_END(t, end_value)
 #define CC_END(t, ...)              __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)     \
+                                    break;                                                          \
+                                    case CC_LC_DONE: return cc_tr_end;                              \
                                     CC_LC_END((t)->lc);                                             \
-                                    return cc_task_end((t)); }
+                                    CC_RETURN_END_(t); }
 
 // exit the task right here, the optional end value goes to cc_task_ret()
 // usage: CC_EXIT(t) or CC_EXIT(t, end_value)
@@ -25,7 +35,7 @@
 #define CC_EXIT(t, ...)             do                                                              \
                                     {                                                               \
                                         __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)\
-                                        return cc_task_end((t));                                    \
+                                        CC_RETURN_END_(t);                                          \
                                     } while (0)
 
 //--------------------------------------------------------------------------------------------------------
@@ -38,13 +48,12 @@
                                     } while (0)
 
 // catch an abort from cc_task_abort() and CC_THROW_ON()
-// normal completion skips CC_CATCH(), ends with end_value; jump to CC_FINALLY() if exists
-// usage: CC_CATCH(t): or CC_CATCH(t, end_value):
+// normal completion skips CC_CATCH() and jumps to CC_FINALLY() if exists (use CC_EXIT() for a normal end value)
+// usage: CC_CATCH(t):
 // cc_task_abort(target) marks a suspended target; resume it to jump to CC_CATCH()
 // for self abort use CC_THROW_ON()
-#define CC_CATCH(t, ...)            do                                                              \
+#define CC_CATCH(t)                 do                                                              \
                                     {                                                               \
-                                        __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)\
                                         (t)->lc = CC_LC_FINALLY;                                    \
                                         goto CC_REDISP_;                                            \
                                     } while (0);                                                    \
@@ -60,9 +69,7 @@
 
 // run the following code on both normal completion and abort
 // usage: CC_FINALLY(t): place it after CC_CATCH() and before CC_END()
-#define CC_FINALLY(t)               CC_FALLTHROUGH; case CC_LC_DONE:                                \
-                                    if (CC_UNLIKELY((t)->lc == CC_LC_DONE)) break;                  \
-                                    CC_FALLTHROUGH; default
+#define CC_FINALLY(t)               CC_FALLTHROUGH; default
 
 //--------------------------------------------------------------------------------------------------------
 

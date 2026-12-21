@@ -399,12 +399,11 @@ CC_THROW_ON(t, cond);
 
 ```c
 CC_CATCH(t):
-CC_CATCH(t, value):
 ```
 
 承接”异常“：写在可选的 `CC_FINALLY` 和 `CC_END` 前面。注意冒号不能省掉。
 
-没有 `CC_FINALLY` 时，正常流程跑到这里就结束，可选参数 `value` 是正常结束值；有 `CC_FINALLY` 时，正常流程跳过 abort 专属代码，先进入 `CC_FINALLY` 再结束。`CC_CATCH():` 到 `CC_FINALLY():` 之间的代码是 abort 处理流程。参见 `cc_task_abort()`。
+没有 `CC_FINALLY` 时，正常流程跑到这里就结束（如果正常结束需要返回值，在前面用 `CC_EXIT(t, value)`）；有 `CC_FINALLY` 时，正常流程跳过 abort 专属代码，先进入 `CC_FINALLY` 再结束。`CC_CATCH():` 到 `CC_FINALLY():` 之间的代码是 abort 处理流程。参见 `cc_task_abort()`。
 
 ### `CC_FINALLY`
 

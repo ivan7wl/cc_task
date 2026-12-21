@@ -52,7 +52,7 @@ static cc_task_t *_cc_task_init(cc_task_t *t, cc_size n, cc_task_func blk, cc_tf
 
 #endif // CC_CFG_TASK_BLOCK
 
-cc_tr_e cc_task_end(cc_task_t *t)
+cc_task_t *cc_task_finish(cc_task_t *t)
 {
 #if CC_CFG_TASK_STACKFUL
     // stackful task should use return cc_tr_end instead of call this, but here just in case
@@ -67,18 +67,23 @@ cc_tr_e cc_task_end(cc_task_t *t)
     t->lc   = CC_LC_DONE;
     t->next = CC_NULL; // resuming the ended task again must not reach the parent
 
-    if (!up)
-    {
-        cc_task_free(t);
-        return cc_tr_end;
-    }
-
-    if (CC_UNLIKELY(t->flags & cc_tf_abort))
+    if (up && CC_UNLIKELY(t->flags & cc_tf_abort))
     {
         cc_task_abort(up);
     }
 
     cc_task_free(t);
+    return up;
+}
+
+cc_tr_e cc_task_end(cc_task_t *t)
+{
+    cc_task_t *up = cc_task_finish(t);
+    if (!up)
+    {
+        return cc_tr_end;
+    }
+
     return cc_task_call(up, up, up->ctx); // best-effort tail call
 }
 

@@ -399,12 +399,11 @@ Throws an "exception": when `cond` is true, the current stackless task aborts it
 
 ```c
 CC_CATCH(t):
-CC_CATCH(t, value):
 ```
 
 Catches an "exception". Place it before the optional `CC_FINALLY` and `CC_END`, and do not omit the colon.
 
-Without `CC_FINALLY`, reaching this point through normal control flow ends the task; the optional `value` is then the normal completion value. With `CC_FINALLY`, normal control flow skips the abort-only code and enters `CC_FINALLY` before ending. Code after `CC_CATCH():` and before `CC_FINALLY():` handles abort. See `cc_task_abort()`.
+Without `CC_FINALLY`, reaching this point through normal control flow ends the task (if normal completion needs an end value, use `CC_EXIT(t, value)` beforehand). With `CC_FINALLY`, normal control flow skips the abort-only code and enters `CC_FINALLY` before ending. Code after `CC_CATCH():` and before `CC_FINALLY():` handles abort. See `cc_task_abort()`.
 
 ### `CC_FINALLY`
 

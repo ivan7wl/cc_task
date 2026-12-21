@@ -5,6 +5,13 @@
 // caller calls it exactly like a task body, the primitives do not care
 
 static int s_steps;
+static int s_value_evals;
+
+static cc_uintptr body_end_value(cc_uintptr value)
+{
+    s_value_evals++;
+    return value;
+}
 
 static cc_tr_e body(cc_task_t *t, void *_, void *ctx)
 {
@@ -21,7 +28,7 @@ static cc_tr_e body(cc_task_t *t, void *_, void *ctx)
         rc = 0xBAD;
     }
 
-    CC_END(t, rc);
+    CC_END(t, body_end_value(rc));
 }
 
 static int s_catch_steps;
@@ -62,7 +69,8 @@ static cc_tr_e catch_only_body(cc_task_t *t, void *_, void *ctx)
 {
     CC_UNUSED(ctx);
     CC_BEGIN(t);
-    CC_CATCH(t, 0x44):
+    CC_EXIT(t, 0x44); // normal CATCH-only completion uses EXIT for its end value
+    CC_CATCH(t):
     s_catch_steps++;
     CC_END(t, 0x45);
 }
@@ -171,12 +179,13 @@ int main(void)
     t.next  = CC_NULL;
     t.flags = cc_tf_retain;
 
-    if (body(&t, CC_NULL, &ctx) != cc_tr_yield || s_steps != 1)
+    if (body(&t, CC_NULL, &ctx) != cc_tr_yield || s_steps != 1 || s_value_evals != 0)
     {
         return 1;
     }
 
-    if (body(&t, CC_NULL, &ctx) != cc_tr_end || s_steps != 2 || cc_task_ret() != 0x33)
+    if (body(&t, CC_NULL, &ctx) != cc_tr_end || s_steps != 2 ||
+        s_value_evals != 1 || cc_task_ret() != 0x33)
     {
         return 1;
     }
@@ -186,7 +195,9 @@ int main(void)
         return 1;
     }
 
-    if (body(&t, CC_NULL, &ctx) != cc_tr_end || s_steps != 2) // done: the tail must not run again
+    CC_PORT_SET_TASK_RET(0x34);
+    if (body(&t, CC_NULL, &ctx) != cc_tr_end || s_steps != 2 ||
+        s_value_evals != 1 || cc_task_ret() != 0x34) // done: no body, value evaluation, or ret overwrite
     {
         return 1;
     }
