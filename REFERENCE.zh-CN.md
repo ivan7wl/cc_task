@@ -28,7 +28,7 @@ typedef enum _cc_tr_e
 | `cc_tr_yield` | 主动让出，可继续恢复 |
 | `cc_tr_wait` | 挂起等待，由调用方决定何时恢复 |
 | `cc_tr_trans` | 有栈任务转移时在内部使用，外部调用方通常看不到 |
-| `cc_tr_any` | 有一笔子任务完成结果待取，用 `cc_runner_get_any()` 读取；嵌套时子 runner 的上报会冒泡到外层 |
+| `cc_tr_any` | 有一笔子任务完成结果待取，用 `cc_runner_get_any()` 读取 |
 | `cc_tr_error` | 操作被拒绝，任务保持原样。例如 `exec` 的参数不满足要求 |
 
 ### `cc_task_t`
@@ -434,14 +434,16 @@ future 用于等待一次异步操作完成，并允许多个任务等待同一�
 ### `cc_future_resolve`
 
 ```c
-typedef void (*cc_future_cb)(cc_task_t *task, cc_tr_e ret, void *arg);
+typedef void (*cc_future_cb)(cc_task_t *task, void *arg);
 
 cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
 ```
 
-把 `pending` 的 future 置为 `done`，保存 `value`，然后按等待顺序同步恢复所有 waiter 任务。首次完成返回 `CC_TRUE`；future 已经是 `done` 或 `aborted` 时返回 `CC_FALSE`，状态和原值不变。
+把 `pending` 的 future 置为 `done`，保存 `value`，并按等待顺序摘除所有 waiter 并把结果写入各自的 waiter。首次完成返回 `CC_TRUE`；future 已经是 `done` 或 `aborted` 时返回 `CC_FALSE`，状态和原值不变。
 
-`cb` 可为 `NULL`。非 `NULL` 时，每恢复一个等待的任务后调用 `cb`，可用于通知调用者；比如主循环中 `cc_task_resume(&chain)` 一个任务链，任务 await future 后，`cc_future_resolve()` 会继续 resume 并推动任务链，如果此时任务链有 yield，可以通过 `cb` 将任务链重新链接回主循环，后续主循环就可以继续推动。
+`cb` 可为 `NULL`：
+- `cb == NULL`：按等待顺序同步恢复所有 waiter 任务。
+- `cb != NULL`：不恢复任务，而是依次调用 `cb(task, arg)`，把每个等待任务交给调用者自行调度或恢复（结果已保存在 waiter 中，延迟恢复依然有效）。
 
 ### `cc_future_abort`
 
@@ -449,7 +451,7 @@ cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb
 cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 ```
 
-把 `pending` 的 future 置为 `aborted`，摘除并同步恢复所有 waiter 任务，让这些任务进入 abort 流程。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。`cb` 的约定与 `cc_future_resolve()` 相同。
+把 `pending` 的 future 置为 `aborted`，摘除所有 waiter 并为这些任务打上 abort 标记。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。`cb` 的约定与 `cc_future_resolve()` 相同：`cb == NULL` 时同步恢复 waiter 进入 abort 流程，`cb != NULL` 时仅标记 abort 并交给 `cb(task, arg)` 处理。
 
 ### `cc_future_reset`
 
@@ -909,7 +911,7 @@ for (;;)
 
 创建时，每个任务必须尚未结束、未加入其他 runner，添加到 runner 中的任务不能重复。除当前任务外，输入任务还不能有后继任务。当前任务可以把自己加入新 runner，但创建后必须用 `CC_TRANS(t, runner)` 交出执行权。
 
-在 join-any 模式下，子任务完成不会结束 runner。调用方用 `cc_runner_get_any()` 读取完成任务的信息；完成序号 `seq` 从 `0` 开始逐次递增。结果中的任务指针可能已经自动释放，只作为身份标识，能否解引用由调用方保证。嵌套时子 runner 的上报会冒泡到外层。
+在 join-any 模式下，子任务完成不会结束 runner。调用方用 `cc_runner_get_any()` 读取完成任务的信息；完成序号 `seq` 从 `0` 开始逐次递增。结果中的任务指针可能已经自动释放，只作为身份标识，能否解引用由调用方保证。嵌套时，只有外层 runner 同样处于 join-any 模式，内层 runner 的上报才会冒泡到外层；外层为 join-all 时，内层返回的 `cc_tr_any` 会转为 `cc_tr_yield` 继续推进。
 
 ### `cc_runner_any_t`
 

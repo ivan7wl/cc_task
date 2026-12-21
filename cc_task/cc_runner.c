@@ -507,13 +507,18 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
             _runner_bug("cc_runner: invalid any continuation");
         }
 
+        _ready_push(runner, node); // an inner runner has not ended
+
+        if (!ctx->join_any)
+        {
+            return cc_tr_yield;
+        }
+
         // bubble the member's completion up; last stays clear, the member is still alive
         ctx->any.seq++;
         ctx->any.task = _runner_ctx(current)->any.task;
         ctx->any.ret  = _runner_ctx(current)->any.ret;
-        ctx->any.last = CC_UNLIKELY(ctx->alive == 0) ? CC_TRUE : CC_FALSE;
-
-        _ready_push(runner, node); // an inner runner has not ended
+        ctx->any.last = CC_FALSE;
         return cc_tr_any;
 
     case cc_tr_error:

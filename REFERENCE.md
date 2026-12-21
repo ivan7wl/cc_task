@@ -28,7 +28,7 @@ typedef enum _cc_tr_e
 | `cc_tr_yield` | Voluntarily yielded; can be resumed. |
 | `cc_tr_wait` | Suspended; the caller decides when to resume. |
 | `cc_tr_trans` | Used internally during stackful transfers and normally invisible to external callers. |
-| `cc_tr_any` | A child completion is pending; read it with `cc_runner_get_any()`. A nested join-any runner bubbles its reports into the outer runner too. |
+| `cc_tr_any` | A child completion is pending; read it with `cc_runner_get_any()`. |
 | `cc_tr_error` | Operation rejected and task left unchanged, such as invalid `exec` arguments. |
 
 ### `cc_task_t`
@@ -434,14 +434,16 @@ A future waits for a single asynchronous operation to complete and allows multip
 ### `cc_future_resolve`
 
 ```c
-typedef void (*cc_future_cb)(cc_task_t *task, cc_tr_e ret, void *arg);
+typedef void (*cc_future_cb)(cc_task_t *task, void *arg);
 
 cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
 ```
 
-Marks a `pending` future as `done`, stores `value`, then synchronously resumes all waiter tasks in waiting order. Returns `CC_TRUE` on the first completion; if the future is already `done` or `aborted`, returns `CC_FALSE` and leaves the state and the stored value unchanged.
+Marks a `pending` future as `done`, stores `value`, unlinks all waiters in waiting order, and delivers `value` into each waiter. Returns `CC_TRUE` on the first completion; if the future is already `done` or `aborted`, returns `CC_FALSE` and leaves the state and stored value unchanged.
 
-`cb` may be `NULL`. When it is not `NULL`, `cb` is called after each waiting task is resumed, so the caller can be notified. For example, the main loop `cc_task_resume(&chain)`s a task chain; after a task awaits a future, `cc_future_resolve()` continues to resume and drive that chain. If the chain then yields, `cb` can link the chain back to the main loop so the main loop can keep driving it.
+`cb` may be `NULL`:
+- `cb == NULL`: resumes all waiter tasks synchronously in waiting order.
+- `cb != NULL`: does not resume the tasks; calls `cb(task, arg)` for each waiter so the caller can schedule or resume it later (the resolved value is stored in the waiter and remains valid on deferred resume).
 
 ### `cc_future_abort`
 
@@ -449,7 +451,7 @@ Marks a `pending` future as `done`, stores `value`, then synchronously resumes a
 cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 ```
 
-Marks a `pending` future as `aborted`, unlinks and synchronously resumes all waiter tasks, making them enter the abort path. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed. The `cb` contract is the same as `cc_future_resolve()`.
+Marks a `pending` future as `aborted`, unlinks all waiters, and marks each waiter task for abort. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed. The `cb` contract is the same as `cc_future_resolve()`: `cb == NULL` resumes waiters synchronously into their abort paths, while a non-`NULL` `cb` passes each aborted task to `cb(task, arg)` without resuming it.
 
 ### `cc_future_reset`
 
@@ -909,7 +911,7 @@ for (;;)
 
 At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
 
-In join-any mode, a child completion does not end the runner. The caller reads the completed task's information with `cc_runner_get_any()`; the completion sequence `seq` starts at `0` and increments per result. The task pointer in the result may already have been auto-freed; it serves only as an identity, and the caller decides whether it can be dereferenced. A nested join-any runner bubbles its reports up to the outer runner.
+In join-any mode, a child completion does not end the runner. The caller reads the completed task's information with `cc_runner_get_any()`; the completion sequence `seq` starts at `0` and increments per result. The task pointer in the result may already have been auto-freed; it serves only as an identity, and the caller decides whether it can be dereferenced. When runners are nested, an inner join-any runner bubbles its reports up only if the outer runner is also in join-any mode; an outer join-all runner converts an inner `cc_tr_any` into `cc_tr_yield` and keeps driving it.
 
 ### `cc_runner_any_t`
 

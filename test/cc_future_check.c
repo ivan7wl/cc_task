@@ -83,7 +83,9 @@ static void test_multi_waiter(void)
     CHECK(cc_task_resume(&cur) == cc_tr_wait);
     CHECK(CC_CTX(a, waiter_ctx_t)->after == 0 && CC_CTX(b, waiter_ctx_t)->after == 0);
 
+    CC_PORT_SET_TASK_RET(0x70);
     CHECK(cc_future_resolve(&s_future, 0x1234, CC_NULL, CC_NULL) == CC_TRUE);
+    CHECK(cc_task_current() == CC_NULL && cc_task_ret() == 0x70);
     CHECK(CC_CTX(a, waiter_ctx_t)->after == 1 && CC_CTX(b, waiter_ctx_t)->after == 1);
     CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x1234 && CC_CTX(b, waiter_ctx_t)->value == 0x1234);
     CHECK(CC_CTX(a, waiter_ctx_t)->catches == 0 && CC_CTX(b, waiter_ctx_t)->catches == 0);
@@ -103,7 +105,7 @@ typedef struct
     cc_tr_e    ret[2];
 } callback_log_t;
 
-static void record_callback(cc_task_t *task, cc_tr_e ret, void *arg)
+static void record_callback(cc_task_t *task, void *arg)
 {
     callback_log_t *log = (callback_log_t *)arg;
     CHECK(cc_task_current() == CC_NULL);
@@ -113,8 +115,16 @@ static void record_callback(cc_task_t *task, cc_tr_e ret, void *arg)
         return;
     }
     log->task[log->count] = task;
-    log->ret[log->count]  = ret;
     log->count++;
+}
+
+static void resume_callbacks(callback_log_t *log)
+{
+    for (int i = 0; i < log->count; ++i)
+    {
+        cc_task_t *task = log->task[i];
+        log->ret[i] = cc_task_resume(&task);
+    }
 }
 
 static void test_resolve_callback(void)
@@ -138,8 +148,25 @@ static void test_resolve_callback(void)
     CHECK(cc_task_resume(&cur) == cc_tr_wait);
 
     callback_log_t log = { 0 };
+    CC_PORT_SET_TASK_RET(0x70);
     CHECK(cc_future_resolve(&s_future, 0x91, record_callback, &log) == CC_TRUE);
     CHECK(log.count == 2 && log.task[0] == a && log.task[1] == b);
+    CHECK(cc_task_current() == CC_NULL && cc_task_ret() == 0x70);
+
+    // The callback only receives ready tasks; it does not resume them.
+    CHECK(CC_CTX(a, waiter_ctx_t)->after == 0 && CC_CTX(b, waiter_ctx_t)->after == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->value == 0 && CC_CTX(b, waiter_ctx_t)->value == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->waiter.value == 0x91);
+    CHECK(CC_CTX(b, waiter_ctx_t)->waiter.value == 0x91);
+    CHECK(CC_CTX(a, waiter_ctx_t)->waiter.task == CC_NULL);
+    CHECK(CC_CTX(b, waiter_ctx_t)->waiter.task == CC_NULL);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 0 && CC_CTX(b, waiter_ctx_t)->finals == 0);
+    CHECK(!cc_task_ended(a) && !cc_task_ended(b));
+
+    // Deferred waiters own their results, so the completed future can be reset now.
+    CHECK(cc_future_reset(&s_future) == CC_TRUE);
+    CHECK(!cc_future_ready(&s_future) && cc_future_value(&s_future) == 0);
+    resume_callbacks(&log);
     CHECK(log.ret[0] == cc_tr_yield && log.ret[1] == cc_tr_end);
     CHECK(CC_CTX(a, waiter_ctx_t)->after == 1 && CC_CTX(b, waiter_ctx_t)->after == 1);
     CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x91 && CC_CTX(b, waiter_ctx_t)->value == 0x91);
@@ -173,10 +200,22 @@ static void test_abort_callback(void)
     CHECK(cc_task_resume(&cur) == cc_tr_wait);
 
     callback_log_t log = { 0 };
+    CC_PORT_SET_TASK_RET(0x71);
     CHECK(cc_future_abort(&s_future, record_callback, &log) == CC_TRUE);
     CHECK(log.count == 2 && log.task[0] == a && log.task[1] == b);
-    CHECK(log.ret[0] == cc_tr_end && log.ret[1] == cc_tr_end);
+    CHECK(cc_task_current() == CC_NULL && cc_task_ret() == 0x71);
+
+    // Abort is marked and delivered to the callback, but cleanup runs on explicit resume.
     CHECK(CC_CTX(a, waiter_ctx_t)->after == 0 && CC_CTX(b, waiter_ctx_t)->after == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->catches == 0 && CC_CTX(b, waiter_ctx_t)->catches == 0);
+    CHECK(CC_CTX(a, waiter_ctx_t)->finals == 0 && CC_CTX(b, waiter_ctx_t)->finals == 0);
+    CHECK(!cc_task_ended(a) && !cc_task_ended(b));
+    CHECK(cc_task_aborted(a) && cc_task_aborted(b));
+    CHECK(CC_CTX(a, waiter_ctx_t)->waiter.task == CC_NULL);
+    CHECK(CC_CTX(b, waiter_ctx_t)->waiter.task == CC_NULL);
+
+    resume_callbacks(&log);
+    CHECK(log.ret[0] == cc_tr_end && log.ret[1] == cc_tr_end);
     CHECK(CC_CTX(a, waiter_ctx_t)->catches == 1 && CC_CTX(b, waiter_ctx_t)->catches == 1);
     CHECK(CC_CTX(a, waiter_ctx_t)->finals == 1 && CC_CTX(b, waiter_ctx_t)->finals == 1);
     CHECK(cc_task_ended(a) && cc_task_ended(b));
@@ -203,9 +242,14 @@ static void test_auto_free_callback(void)
 
     callback_log_t log = { 0 };
     CHECK(cc_future_resolve(&s_future, 0x92, record_callback, &log) == CC_TRUE);
-    CHECK(log.count == 1 && log.task[0] == task && log.ret[0] == cc_tr_end);
+    CHECK(log.count == 1 && log.task[0] == task);
+    CHECK(CC_CTX(task, waiter_ctx_t)->after == 0 && !cc_task_ended(task));
+    CHECK(CC_CTX(task, waiter_ctx_t)->waiter.value == 0x92);
     CHECK(cc_task_current() == CC_NULL);
-    // task has been automatically released; the callback only retains its identity.
+
+    resume_callbacks(&log);
+    CHECK(log.ret[0] == cc_tr_end && cc_task_current() == CC_NULL);
+    // the callback retained only its identity; explicit resume has now released the task.
 }
 #endif
 
@@ -511,7 +555,19 @@ static void test_tstack_future_wait(void)
     cc_task_t *cur = p;
     CHECK(cc_task_resume(&cur) == cc_tr_wait);
 
-    CHECK(cc_future_resolve(&s_future, 0x55, CC_NULL, CC_NULL) == CC_TRUE);
+    // A spurious wake keeps the task suspended until the future unlinks its waiter.
+    cur = p;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 0 && !cc_task_ended(p));
+
+    callback_log_t log = { 0 };
+    CHECK(cc_future_resolve(&s_future, 0x55, record_callback, &log) == CC_TRUE);
+    CHECK(log.count == 1 && log.task[0] == p);
+    CHECK(CC_CTX(p, ts_ctx_t)->ok == 0 && !cc_task_ended(p));
+    CHECK(cc_future_reset(&s_future) == CC_TRUE); // the deferred waiter owns the result
+
+    resume_callbacks(&log);
+    CHECK(log.ret[0] == cc_tr_end);
     CHECK(CC_CTX(p, ts_ctx_t)->ok == 1);
     CHECK(CC_CTX(p, ts_ctx_t)->value == 0x55);
     CHECK(cc_task_ended(p));

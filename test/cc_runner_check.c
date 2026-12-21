@@ -1202,6 +1202,45 @@ static void test_join_any_nested_external_wake(void)
     CHECK(cc_task_ret() == 0xE9);
 }
 
+static void test_join_any_nested_join_all(void)
+{
+    static CC_ALIGN(16) cc_u8 mem_a[CC_TASK_SIZE(0)];
+    static CC_ALIGN(16) cc_u8 mem_b[CC_TASK_SIZE(0)];
+    static CC_ALIGN(16) cc_u8 mem_inner[512];
+    static CC_ALIGN(16) cc_u8 mem_outer[512];
+
+    reset_trace();
+    cc_task_t *a = cc_tconv_init(mem_a, sizeof(mem_a), any_end_a, CC_NULL, 0);
+    cc_task_t *b = cc_tconv_init(mem_b, sizeof(mem_b), any_yield_b, CC_NULL, 0);
+    cc_task_t *inner = cc_runner_init_n(mem_inner, cc_runner_size(2), 2, a, b);
+    CHECK(a && b && inner);
+    cc_runner_set_join_any(inner, CC_TRUE);
+
+    cc_task_t *outer = cc_runner_init_n(mem_outer, cc_runner_size(1), 1, inner); // join-all
+    CHECK(outer);
+    cc_runner_any_t initial;
+    cc_runner_get_any(outer, &initial);
+
+    // Inner reports are driveable work, not completion reports from a join-all outer.
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    expect_trace("a");
+    cc_runner_get_any(outer, &g_any);
+    CHECK(g_any.task == initial.task && g_any.ret == initial.ret &&
+          g_any.seq == initial.seq && g_any.last == initial.last);
+
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    expect_trace("ab");
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
+    expect_trace("abB");
+    cc_runner_get_any(outer, &g_any);
+    CHECK(g_any.task == initial.task && g_any.ret == initial.ret &&
+          g_any.seq == initial.seq && g_any.last == initial.last);
+
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(cc_task_ended(outer) == CC_TRUE && cc_task_ended(inner) == CC_TRUE);
+}
+
 static void test_join_any_nested_bubble(void)
 {
     static CC_ALIGN(16) cc_u8 mem_a[CC_TASK_SIZE(0)];
@@ -1217,8 +1256,9 @@ static void test_join_any_nested_bubble(void)
     CHECK(a && b && inner);
     cc_runner_set_join_any(inner, CC_TRUE);
 
-    cc_task_t *outer = cc_runner_init_n(mem_outer, cc_runner_size(1), 1, inner); // join-all
+    cc_task_t *outer = cc_runner_init_n(mem_outer, cc_runner_size(1), 1, inner);
     CHECK(outer);
+    cc_runner_set_join_any(outer, CC_TRUE);
 
     // the outer runner drives the inner one, so a completion of a member inside the
     // inner join-any runner is recorded in the outer runner's result slot as well
@@ -1236,7 +1276,12 @@ static void test_join_any_nested_bubble(void)
     cc_runner_get_any(outer, &g_any);
     CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && !g_any.last);
 
-    // the inner runner still needs its final resume, which the outer drives as well
+    // the inner runner's own completion is reported by the outer join-any runner too
+    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == outer);
+    cc_runner_get_any(outer, &g_any);
+    CHECK(g_any.task == inner && g_any.seq == 2 && g_any.last);
+    CHECK(cc_task_ended(inner) == CC_TRUE && cc_task_ended(outer) == CC_FALSE);
+
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abB");
     CHECK(cc_task_ended(outer) == CC_TRUE && cc_task_ended(inner) == CC_TRUE);
@@ -1328,6 +1373,7 @@ int main(void)
     test_join_any_cancel_owner();
     test_join_any_await_external_wake();
     test_join_any_nested_external_wake();
+    test_join_any_nested_join_all();
     test_join_any_nested_bubble();
     test_join_any_add_clears_last();
     test_join_any_disable_restores_join_all();

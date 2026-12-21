@@ -31,6 +31,7 @@ struct _cc_waiter_t
 {
     cc_future_list_t link;
     cc_task_t       *task;
+    cc_uintptr       value;
 };
 
 struct _cc_future_t
@@ -40,7 +41,7 @@ struct _cc_future_t
     cc_future_state_e state;
 };
 
-typedef void (*cc_future_cb)(cc_task_t *task, cc_tr_e ret, void *arg);
+typedef void (*cc_future_cb)(cc_task_t *task, void *arg);
 
 //--------------------------------------------------------------------------------------------------------
 
@@ -50,13 +51,15 @@ cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter
 /** Remove waiter from its future list, used on external task abort cleanup. */
 void cc_future_unlink(cc_waiter_t *waiter);
 
-/** Store value, mark done and resume all linked waiters. Returns CC_FALSE if resolved.
- *  cb may be NULL; otherwise it is called after each waiter is resumed. */
+/** Store value, mark done and wake all linked waiters. Returns CC_FALSE if resolved.
+ *  When cb is NULL, waiters are resumed synchronously; otherwise cb is called for each waiter
+ *  without resuming it, leaving scheduling to the caller. */
 cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value,
                           CC_NULLABLE cc_future_cb cb, void *arg);
 
 /** Mark aborted and wake all linked waiters with abort semantics. Returns CC_FALSE if resolved.
- *  cb may be NULL; otherwise it is called after each waiter is resumed. */
+ *  When cb is NULL, waiters are resumed synchronously; otherwise each waiter is marked aborted
+ *  and passed to cb without resuming it. */
 cc_bool cc_future_abort(cc_future_t *future, CC_NULLABLE cc_future_cb cb, void *arg);
 
 /** Reset a done or aborted future back to pending for reuse, clearing its value.
@@ -93,7 +96,7 @@ do                                                                              
     {                                                                                               \
         cc_future_link(cc_future_, (t), (waiter));                                                  \
         CC_WAIT((t));                                                                               \
-        __VA_OPT__((__VA_ARGS__) = cc_task_ret();)                                                  \
+        __VA_OPT__((__VA_ARGS__) = (waiter)->value;)                                                \
     }                                                                                               \
     else { __VA_OPT__((__VA_ARGS__) = cc_future_value(cc_future_);) }                               \
 } while (0)

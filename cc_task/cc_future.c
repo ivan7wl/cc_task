@@ -41,12 +41,11 @@ static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_fut
     {
         cc_task_abort(task);
     }
-    else CC_PORT_SET_TASK_RET(value); // use ret to pass future's value
+    else waiter->value = value;
 
     if (cb)
     {
-        cc_tr_e ret = cc_task_resume_nested(&task);
-        cb(task, ret, arg);
+        cb(task, arg);
     }
     else cc_task_call(task, task, task->ctx);
 }
@@ -69,14 +68,16 @@ static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_
     cc_list_splice(&wake, &future->waiters, link);
     cc_list_init(&future->waiters, link);
 
-    cc_task_t *prev = cc_task_current();
+    cc_task_t *prev_task = CC_PORT_CURRENT_TASK();
+    cc_uintptr prev_ret  = CC_PORT_TASK_RET();
 
     while (!cc_list_is_empty(&wake, link))
     {
         _future_wake_one(&wake, value, state, cb, arg);
     }
 
-    CC_PORT_SET_CURRENT_TASK(prev);
+    CC_PORT_SET_TASK_RET(prev_ret);
+    CC_PORT_SET_CURRENT_TASK(prev_task);
     return CC_TRUE;
 }
 

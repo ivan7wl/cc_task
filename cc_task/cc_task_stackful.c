@@ -501,13 +501,16 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
     cc_waiter_t waiter = { 0 };
     cc_future_link(future, task, &waiter);
 
-    if (CC_UNLIKELY(!cc_tstack_wait()))
+    while (waiter.task != CC_NULL)
     {
-        cc_future_unlink(&waiter); // future or self aborted
-        return CC_FALSE;
+        if (CC_UNLIKELY(!cc_tstack_wait()))
+        {
+            cc_future_unlink(&waiter); // future or self aborted
+            return CC_FALSE;
+        }
     }
 
-    if (value) *value = cc_task_ret();
+    if (value) *value = waiter.value;
     return CC_TRUE;
 }
 
