@@ -153,7 +153,7 @@ cc_task_t *cc_task_new(cc_task_func blk);
 
 分配并返回一个新任务，不立即运行。失败返回 `NULL`，原因与 `cc_task_size()` 返回 `0` 相同，或者 `CC_PORT_MALLOC()` 失败。
 
-任务生命周期结束时库会自动释放内存。
+任务生命周期结束时库会自动释放内存。如果覆写了 `CC_PORT_MALLOC()`（例如改用内存池），返回地址除满足 `cc_task_t` 对齐外，还必须满足闭包内所有捕获变量的最大对齐要求（例如 ILP32 下捕获 `cc_u64`/`double` 需 8 字节对齐，LP64 下捕获 16 字节对齐类型需 16 字节对齐）。
 
 ### `cc_task_init`
 
@@ -163,7 +163,7 @@ cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk);
 
 在调用方提供的 `mem` 上初始化任务，不立即运行。成功时返回值就是 `mem`。`size` 小于 `cc_task_size(blk)`，或捕获不支持、过大时，返回 `NULL`，`mem` 不会被改写。
 
-`mem` 在任务整个使用期间必须保持有效，并按 `cc_task_t` 对齐。内存完全由调用方管理，任务生命周期结束时不释放内存。
+`mem` 在任务整个使用期间必须保持有效，除按 `cc_task_t` 对齐外，还必须满足闭包内所有捕获变量的最大对齐要求（因为库按原样复制编译器生成的捕获区布局，捕获区内部的对齐填充依赖任务基址对齐）。内存完全由调用方管理，任务生命周期结束时不释放内存。
 
 ### `cc_task_exec`
 
@@ -697,7 +697,7 @@ cc_task_t *cc_tstack_new(cc_size stack_size, cc_task_func blk);
 cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk);
 ```
 
-在调用方提供的 `mem` 上初始化任务，不立即运行。成功时返回值就是 `mem`。`mem` 必须按 8 字节对齐。`size` 小于 `cc_tstack_size()` 给出的大小，或捕获不支持、过大时，返回 `NULL`，`mem` 不会被改写。
+在调用方提供的 `mem` 上初始化任务，不立即运行。成功时返回值就是 `mem`。`mem` 必须至少按 8 字节对齐，且不小于闭包内所有捕获变量的最大对齐要求（如 LP64 下捕获 16 字节对齐类型时需 16 字节对齐）。`size` 小于 `cc_tstack_size()` 给出的大小，或捕获不支持、过大时，返回 `NULL`，`mem` 不会被改写。
 
 `mem` 在任务整个使用期间必须保持有效。内存完全由调用方管理，任务生命周期结束时不释放内存。
 

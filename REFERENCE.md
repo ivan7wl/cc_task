@@ -153,7 +153,7 @@ cc_task_t *cc_task_new(cc_task_func blk);
 
 Allocates and returns a new task without running it immediately. Returns `NULL` on failure, for the same reasons as `cc_task_size()` returning 0 or when `CC_PORT_MALLOC()` fails.
 
-The library automatically releases task memory when the task's lifecycle ends.
+The library automatically releases task memory when the task's lifecycle ends. If `CC_PORT_MALLOC()` is overridden (for example with a custom pool), the returned address must satisfy not only `cc_task_t` alignment, but also the strictest alignment of all captured variables in the closure (e.g., 8-byte alignment when capturing `cc_u64`/`double` on ILP32, or 16-byte alignment when capturing 16-byte-aligned types on LP64).
 
 ### `cc_task_init`
 
@@ -163,7 +163,7 @@ cc_task_t *cc_task_init(void *mem, cc_size size, cc_task_func blk);
 
 Initializes a task in caller-provided `mem` without running it immediately. On success, the return value is `mem`. Returns `NULL` without modifying `mem` if `size` is smaller than `cc_task_size(blk)` or the captures are unsupported or oversized.
 
-`mem` must remain valid throughout the task's use and be aligned for `cc_task_t`. The caller fully owns this memory; it is not released when the task ends.
+`mem` must remain valid throughout the task's use and satisfy both `cc_task_t` alignment and the strictest alignment of all captured variables in the closure (the library copies the compiler-generated capture layout verbatim, whose internal padding assumes the base address is aligned accordingly). The caller fully owns this memory; it is not released when the task ends.
 
 ### `cc_task_exec`
 
@@ -697,7 +697,7 @@ The library automatically releases task memory when the task's lifecycle ends. C
 cc_task_t *cc_tstack_init(void *mem, cc_size size, cc_task_func blk);
 ```
 
-Initializes a task in caller-provided `mem` without running it immediately. On success, the return value is `mem`. `mem` must be 8-byte aligned. Returns `NULL` without modifying `mem` if `size` is smaller than `cc_tstack_size()` or the captures are unsupported or oversized.
+Initializes a task in caller-provided `mem` without running it immediately. On success, the return value is `mem`. `mem` must be at least 8-byte aligned and also satisfy the strictest alignment of any captured variables in the closure (for example, 16-byte alignment when capturing 16-byte-aligned types on LP64). Returns `NULL` without modifying `mem` if `size` is smaller than `cc_tstack_size()` or the captures are unsupported or oversized.
 
 `mem` must remain valid throughout the task's use. The caller fully owns this memory; it is not released when the task ends.
 
