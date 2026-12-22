@@ -23,7 +23,7 @@
 
 // end of the task body, the optional end value goes to cc_task_ret()
 // usage: CC_END(t) or CC_END(t, end_value)
-#define CC_END(t, ...)              __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)     \
+#define CC_END(t, ...)              __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)    \
                                     break;                                                          \
                                     case CC_LC_DONE: return cc_tr_end;                              \
                                     CC_LC_END((t)->lc);                                             \

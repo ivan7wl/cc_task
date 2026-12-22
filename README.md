@@ -210,7 +210,7 @@ cc_task_t *future_demo(void)
 
 The fourth argument of `CC_FUTURE_AWAIT()` is optional and receives the future's value.
 
-`cc_future_resolve()/cc_future_abort()` unlink and wake all waiting tasks: when `cb` is `NULL`, waiters are resumed synchronously; when `cb` is non-`NULL`, waiters are not resumed automatically and each ready task is passed to `cb` so the caller can decide when and how to resume it (for example, pushing it onto an event-loop queue). A future that is done or aborted can be reset with `cc_future_reset()` and reused.
+`cc_future_resolve()/cc_future_abort()` unlink all waiting tasks and pass each ready task to `cb(task, arg)` so the caller decides when and how to resume it: pass the default `cc_future_wake` for synchronous resume, `cc_runner_wake` to move waiting runner tasks back to the ready queue, or a custom callback to push onto an event-loop queue. A future that is done or aborted can be reset with `cc_future_reset()` and reused.
 
 Futures provide no locking or cross-thread scheduling. Use them within the same cooperative execution context; waking from another thread or an interrupt requires synchronization provided by the caller.
 

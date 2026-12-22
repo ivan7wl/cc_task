@@ -25,7 +25,7 @@ static void _future_list_init(cc_future_t *future)
 }
 
 static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_future_state_e state,
-                             CC_NULLABLE cc_future_cb cb, void *arg)
+                             cc_future_cb cb, void *arg)
 {
     cc_waiter_t *waiter = cc_list_first(waiters);
     cc_task_t   *task   = waiter->task;
@@ -43,16 +43,12 @@ static void _future_wake_one(cc_future_list_t *waiters, cc_uintptr value, cc_fut
     }
     else waiter->value = value;
 
-    if (cb)
-    {
-        cb(task, arg);
-    }
-    else cc_task_call(task, task, task->ctx);
+    cb(task, arg);
 }
 
 // resolve future, then wake all waiters
 static cc_bool _future_resolve(cc_future_t *future, cc_uintptr value, cc_future_state_e state,
-                               CC_NULLABLE cc_future_cb cb, void *arg)
+                               cc_future_cb cb, void *arg)
 {
     _future_list_init(future);
     if (CC_UNLIKELY(future->state != cc_future_state_pending))
@@ -112,13 +108,18 @@ void cc_future_unlink(cc_waiter_t *waiter)
     waiter->task = CC_NULL;
 }
 
-cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value,
-                          CC_NULLABLE cc_future_cb cb, void *arg)
+void cc_future_wake(cc_task_t *task, void *arg)
+{
+    CC_UNUSED(arg);
+    cc_task_resume_nested(&task);
+}
+
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg)
 {
     return _future_resolve(future, value, cc_future_state_done, cb, arg);
 }
 
-cc_bool cc_future_abort(cc_future_t *future, CC_NULLABLE cc_future_cb cb, void *arg)
+cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg)
 {
     return _future_resolve(future, 0, cc_future_state_aborted, cb, arg);
 }

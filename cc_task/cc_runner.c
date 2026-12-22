@@ -370,6 +370,17 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 
 //--------------------------------------------------------------------------------------------------------
 
+void cc_runner_abort(cc_task_t *runner)
+{
+    if (CC_UNLIKELY(CHK && (!runner || !(runner->flags & cc_tf_runner) || cc_task_ended(runner))))
+    {
+        _runner_bug("cc_runner: invalid abort");
+    }
+
+    runner->flags |= cc_tf_abort;
+    cc_runner_cancel(runner);
+}
+
 void cc_runner_cancel(cc_task_t *runner)
 {
     if (CC_UNLIKELY(CHK && (!runner || !(runner->flags & cc_tf_runner))))
@@ -406,15 +417,37 @@ void cc_runner_cancel(cc_task_t *runner)
     }
 }
 
-void cc_runner_abort(cc_task_t *runner)
+void cc_runner_wake(cc_task_t *task, void *arg)
 {
-    if (CC_UNLIKELY(CHK && (!runner || !(runner->flags & cc_tf_runner) || cc_task_ended(runner))))
+    CC_UNUSED(arg);
+    if (CC_UNLIKELY(CHK && (!task || !task->ext)))
     {
-        _runner_bug("cc_runner: invalid abort");
+        _runner_bug("cc_runner: wake task not in runner");
     }
 
-    runner->flags |= cc_tf_abort;
-    cc_runner_cancel(runner);
+    run_node_t *node = (run_node_t *)task->ext;
+    while (node)
+    {
+        if (CC_UNLIKELY(CHK && (node->task != task || !node->runner)))
+        {
+            _runner_bug("cc_runner: invalid wake node");
+        }
+
+        cc_task_t *runner = node->runner;
+        if (node->state == run_state_wait)
+        {
+            cc_list_del(node, link);
+            node->state = run_state_ready; // already hooked, must not go through _ready_push()
+            cc_list_add_tail(&_runner_ctx(runner)->ready, node, link);
+        }
+        else if (CC_UNLIKELY(CHK && node->state != run_state_ready))
+        {
+            _runner_bug("cc_runner: invalid wake state");
+        }
+
+        task = runner;
+        node = (run_node_t *)runner->ext;
+    }
 }
 
 cc_tr_e cc_runner_schedule(CC_INOUT cc_task_t **runner, cc_size max_steps)

@@ -35,6 +35,10 @@ void cc_runner_abort(cc_task_t *runner);
 /** Abort all tasks in runner without marking runner itself aborted. No-op if already ended. */
 void cc_runner_cancel(cc_task_t *runner);
 
+/** Move a waiting task managed by a runner (and any waiting ancestor runners) back to ready.
+ *  Matches cc_future_cb; no-op if already ready. */
+void cc_runner_wake(cc_task_t *task, void *arg);
+
 /** Advance *runner repeatedly while it yields, up to max_steps (0 means unlimited).
  *  Stops on a non-yield result or when max_steps is reached, updating *runner like cc_task_resume(). */
 cc_tr_e cc_runner_schedule(CC_INOUT cc_task_t **runner, cc_size max_steps);

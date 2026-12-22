@@ -210,7 +210,7 @@ cc_task_t *future_demo(void)
 
 `CC_FUTURE_AWAIT()` 的第 4 个参数可选，用于接收 future 的值。
 
-`cc_future_resolve()/cc_future_abort()` 会摘除并唤醒所有等待任务：`cb` 为 `NULL` 时同步恢复它们；`cb` 非 `NULL` 时不自动恢复任务，而是把每个就绪的等待任务交给 `cb`，由调用者决定何时以及如何恢复（例如推入事件循环队列）。已完成或已 abort 的 future 用 `cc_future_reset()` 复位后可重新使用。
+`cc_future_resolve()/cc_future_abort()` 会摘除所有等待任务并依次交给 `cb(task, arg)` 决定何时以及如何恢复：可直接传入默认回调 `cc_future_wake` 同步恢复，传入 `cc_runner_wake` 将 runner 内的等待任务放回就绪队列，或传入自定义回调推入事件循环队列。已完成或已 abort 的 future 用 `cc_future_reset()` 复位后可重新使用。
 
 future 不提供锁或跨线程调度。请在同一个协作式执行上下文中使用；跨线程或中断唤醒需要由上层完成同步。
 

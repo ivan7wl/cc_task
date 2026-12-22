@@ -51,16 +51,17 @@ cc_bool cc_future_link(cc_future_t *future, cc_task_t *task, cc_waiter_t *waiter
 /** Remove waiter from its future list, used on external task abort cleanup. */
 void cc_future_unlink(cc_waiter_t *waiter);
 
-/** Store value, mark done and wake all linked waiters. Returns CC_FALSE if resolved.
- *  When cb is NULL, waiters are resumed synchronously; otherwise cb is called for each waiter
- *  without resuming it, leaving scheduling to the caller. */
-cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value,
-                          CC_NULLABLE cc_future_cb cb, void *arg);
+/** Default wake callback: resume task synchronously (nested-safe). */
+void cc_future_wake(cc_task_t *task, void *arg);
 
-/** Mark aborted and wake all linked waiters with abort semantics. Returns CC_FALSE if resolved.
- *  When cb is NULL, waiters are resumed synchronously; otherwise each waiter is marked aborted
- *  and passed to cb without resuming it. */
-cc_bool cc_future_abort(cc_future_t *future, CC_NULLABLE cc_future_cb cb, void *arg);
+/** Store value, mark done and pass all linked waiters to cb(task, arg).
+ *  Returns CC_FALSE if already resolved. Pass cc_future_wake for synchronous resume,
+ *  cc_runner_wake for runner-managed tasks, or a custom callback for external scheduling. */
+cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
+
+/** Mark aborted and pass all linked waiters (marked aborted) to cb(task, arg).
+ *  Returns CC_FALSE if already resolved. */
+cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 
 /** Reset a done or aborted future back to pending for reuse, clearing its value.
  *  Returns CC_FALSE if the future is still pending (not completed yet). */

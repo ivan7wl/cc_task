@@ -431,6 +431,14 @@ CC_FINALLY(t):
 
 future 用于等待一次异步操作完成，并允许多个任务等待同一个结果。接口在 `CC_CFG_FUTURE=1` 时可用，不依赖 `CC_CFG_USE_MALLOC`。`#include "cc_task.h"` 会包含相关声明。
 
+### `cc_future_wake`
+
+```c
+void cc_future_wake(cc_task_t *task, void *arg);
+```
+
+默认的 future 唤醒回调，内部调用 `cc_task_resume_nested()` 同步恢复 `task`。仅适用于等待任务未由 `cc_runner` 或外部事件循环管理、且不关心其后续 `cc_tr_yield` 调度的简单场景；若等待任务属于 `cc_runner`，请改用 `cc_runner_wake`。
+
 ### `cc_future_resolve`
 
 ```c
@@ -439,11 +447,12 @@ typedef void (*cc_future_cb)(cc_task_t *task, void *arg);
 cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
 ```
 
-把 `pending` 的 future 置为 `done`，保存 `value`，并按等待顺序摘除所有 waiter 并把结果写入各自的 waiter。首次完成返回 `CC_TRUE`；future 已经是 `done` 或 `aborted` 时返回 `CC_FALSE`，状态和原值不变。
+把 `pending` 的 future 置为 `done`，保存 `value`，按等待顺序摘除所有 waiter 并把结果写入各自的 waiter，然后依次调用 `cb(task, arg)`。首次完成返回 `CC_TRUE`；future 已经是 `done` 或 `aborted` 时返回 `CC_FALSE`，状态和原值不变。
 
-`cb` 可为 `NULL`：
-- `cb == NULL`：按等待顺序同步恢复所有 waiter 任务。
-- `cb != NULL`：不恢复任务，而是依次调用 `cb(task, arg)`，把每个等待任务交给调用者自行调度或恢复（结果已保存在 waiter 中，延迟恢复依然有效）。
+`cb` 必须非 `NULL`：
+- 传入 `cc_future_wake`：按等待顺序同步恢复所有 waiter 任务。
+- 传入 `cc_runner_wake`：将 `cc_runner` 中处于等待的 waiter 任务（及外层等待中的 runner）放回就绪队列，避免同步重入。
+- 传入自定义回调：由调用方推入自己的事件循环或就绪队列择机恢复。
 
 ### `cc_future_abort`
 
@@ -451,7 +460,7 @@ cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb
 cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 ```
 
-把 `pending` 的 future 置为 `aborted`，摘除所有 waiter 并为这些任务打上 abort 标记。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。`cb` 的约定与 `cc_future_resolve()` 相同：`cb == NULL` 时同步恢复 waiter 进入 abort 流程，`cb != NULL` 时仅标记 abort 并交给 `cb(task, arg)` 处理。
+把 `pending` 的 future 置为 `aborted`，摘除所有 waiter 并为这些任务打上 abort 标记，然后依次交给 `cb(task, arg)` 处理。首次 abort 返回 `CC_TRUE`；已经完成时返回 `CC_FALSE`。`cb` 约定与 `cc_future_resolve()` 相同。
 
 ### `cc_future_reset`
 
@@ -940,6 +949,14 @@ cc_runner_set_join_any(runner, CC_FALSE);
 cc_runner_cancel(runner);
 CC_AWAIT(t, runner); // 等待组内剩余任务清理结束，且不 abort 当前任务 t
 ```
+
+### `cc_runner_wake`
+
+```c
+void cc_runner_wake(cc_task_t *task, void *arg);
+```
+
+将受 `cc_runner` 管理且处于 `wait` 状态的 `task`（以及沿途所有处于 `wait` 状态的外层嵌套 runner）移回各自的就绪队列，不立即执行任务；若 `task` 已在就绪队列中则不做任何事（幂等）。可直接作为 `cc_future_resolve()` / `cc_future_abort()` 的 `cb` 参数使用。
 
 ### `cc_runner_schedule`
 

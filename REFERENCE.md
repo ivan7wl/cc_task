@@ -431,6 +431,14 @@ CC_FINALLY(t):
 
 A future waits for a single asynchronous operation to complete and allows multiple tasks to wait for the same result. The interfaces are available when `CC_CFG_FUTURE=1` and do not depend on `CC_CFG_USE_MALLOC`. `#include "cc_task.h"` includes the related declarations.
 
+### `cc_future_wake`
+
+```c
+void cc_future_wake(cc_task_t *task, void *arg);
+```
+
+Default future wake callback. Resumes `task` synchronously via `cc_task_resume_nested()`. Use only for simple cases where waiters are not managed by a `cc_runner` or external event loop and subsequent `cc_tr_yield` scheduling is not needed; for tasks inside a `cc_runner`, pass `cc_runner_wake` instead.
+
 ### `cc_future_resolve`
 
 ```c
@@ -439,11 +447,12 @@ typedef void (*cc_future_cb)(cc_task_t *task, void *arg);
 cc_bool cc_future_resolve(cc_future_t *future, cc_uintptr value, cc_future_cb cb, void *arg);
 ```
 
-Marks a `pending` future as `done`, stores `value`, unlinks all waiters in waiting order, and delivers `value` into each waiter. Returns `CC_TRUE` on the first completion; if the future is already `done` or `aborted`, returns `CC_FALSE` and leaves the state and stored value unchanged.
+Marks a `pending` future as `done`, stores `value`, unlinks all waiters in waiting order, delivers `value` into each waiter, and invokes `cb(task, arg)` for each waiter. Returns `CC_TRUE` on the first completion; if the future is already `done` or `aborted`, returns `CC_FALSE` and leaves the state and stored value unchanged.
 
-`cb` may be `NULL`:
-- `cb == NULL`: resumes all waiter tasks synchronously in waiting order.
-- `cb != NULL`: does not resume the tasks; calls `cb(task, arg)` for each waiter so the caller can schedule or resume it later (the resolved value is stored in the waiter and remains valid on deferred resume).
+`cb` must be non-`NULL`:
+- Pass `cc_future_wake`: resumes all waiter tasks synchronously in waiting order.
+- Pass `cc_runner_wake`: moves waiting runner-managed tasks (and any waiting ancestor runners) back to their ready queues without synchronous re-entry.
+- Pass a custom callback: enqueues tasks into the caller's event loop or ready queue for deferred resumption.
 
 ### `cc_future_abort`
 
@@ -451,7 +460,7 @@ Marks a `pending` future as `done`, stores `value`, unlinks all waiters in waiti
 cc_bool cc_future_abort(cc_future_t *future, cc_future_cb cb, void *arg);
 ```
 
-Marks a `pending` future as `aborted`, unlinks all waiters, and marks each waiter task for abort. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed. The `cb` contract is the same as `cc_future_resolve()`: `cb == NULL` resumes waiters synchronously into their abort paths, while a non-`NULL` `cb` passes each aborted task to `cb(task, arg)` without resuming it.
+Marks a `pending` future as `aborted`, unlinks all waiters, marks each waiter task for abort, and invokes `cb(task, arg)` for each waiter. Returns `CC_TRUE` on the first abort; returns `CC_FALSE` if the future has already completed. The `cb` contract is the same as `cc_future_resolve()`.
 
 ### `cc_future_reset`
 
@@ -940,6 +949,14 @@ cc_runner_set_join_any(runner, CC_FALSE);
 cc_runner_cancel(runner);
 CC_AWAIT(t, runner); // wait for remaining members to clean up without aborting t
 ```
+
+### `cc_runner_wake`
+
+```c
+void cc_runner_wake(cc_task_t *task, void *arg);
+```
+
+Moves a waiting `task` managed by a `cc_runner` (and every waiting ancestor runner along the nesting chain) back to its ready queue without executing it immediately; no-op if `task` is already ready (idempotent). It can be passed directly as the `cb` argument to `cc_future_resolve()` / `cc_future_abort()`.
 
 ### `cc_runner_schedule`
 
