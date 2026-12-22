@@ -300,9 +300,21 @@ CC_END(t);
 CC_END(t, value);
 ```
 
-Ends a coroutine body. The optional `value` is the task's completion value, or `void` when omitted. Read it with `cc_task_ret()`.
+Ends a coroutine body and assigns the optional completion value, which goes to `cc_task_ret()`. The optional `value` is omitted for a `void` completion. Whether `CC_END(t, value)` assigns is described in the next section.
 
 If a continuation exists after `CC_END()`, it is tail-called (see [***Important Notes***](README.md#important-notes)); otherwise, `cc_tr_end` is returned to the caller of `cc_task_resume()`.
+
+### `CC_END` completion-value assignment rules
+
+`CC_END(t, value)` writes the completion value only when normal or abort execution actually reaches `CC_END`:
+
+| Body combination | Normal flow | Abort flow |
+|---|---|---|
+| No `CC_CATCH`, no `CC_FINALLY` | Reaches `CC_END` and assigns | Ends without `CC_END`, does not assign |
+| `CC_CATCH` only | Runs to `CC_CATCH` and ends, does not assign | Jumps to `CC_CATCH`, then reaches `CC_END` and assigns |
+| With `CC_FINALLY` | Jumps to `CC_FINALLY`, then reaches `CC_END` and assigns | Jumps to `CC_FINALLY`, then reaches `CC_END` and assigns |
+
+With `CC_CATCH` and no `CC_FINALLY`, use `CC_EXIT(t, value)` before `CC_CATCH` if normal completion needs a completion value. `CC_EXIT` ends immediately and does not follow the `CC_END` paths above.
 
 ### `CC_EXIT`
 
@@ -409,9 +421,7 @@ Throws an "exception": when `cond` is true, the current stackless task aborts it
 CC_CATCH(t):
 ```
 
-Catches an "exception". Place it before the optional `CC_FINALLY` and `CC_END`, and do not omit the colon.
-
-Without `CC_FINALLY`, reaching this point through normal control flow ends the task (if normal completion needs an end value, use `CC_EXIT(t, value)` beforehand). With `CC_FINALLY`, normal control flow skips the abort-only code and enters `CC_FINALLY` before ending. Code after `CC_CATCH():` and before `CC_FINALLY():` handles abort. See `cc_task_abort()`.
+Catches an "exception". Place it before the optional `CC_FINALLY` and `CC_END`, and do not omit the colon. Code after `CC_CATCH():` handles abort. Completion-value rules are in [***`CC_END` completion-value assignment rules***](#cc_end-completion-value-assignment-rules). See `cc_task_abort()`.
 
 ### `CC_FINALLY`
 
@@ -423,7 +433,7 @@ Runs the following code for both normal completion and abort. Place it after the
 
 When both handlers are present, abort runs `CC_CATCH` first and then falls through to `CC_FINALLY`; normal completion skips the CATCH body and runs only `CC_FINALLY`. Without `CC_CATCH`, both normal completion and abort enter `CC_FINALLY` directly. A task body can have at most one `CC_FINALLY`.
 
-Cleanup code must not suspend or transfer again. `CC_EXIT` and direct `return` bypass `CC_FINALLY`. To end early and still run shared cleanup, use `CC_FINALIZE()`.
+Cleanup code must not suspend or transfer again. `CC_EXIT` and direct `return` bypass `CC_FINALLY`. To end early and still run shared cleanup, use `CC_FINALIZE()`. Completion-value rules are in [***`CC_END` completion-value assignment rules***](#cc_end-completion-value-assignment-rules).
 
 ```c
     CC_BEGIN(t);

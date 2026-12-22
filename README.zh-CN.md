@@ -180,7 +180,7 @@ CC_INLINE cc_tr_e cc_task_resume(CC_INOUT cc_task_t **t);
 
 ## 任务返回值
 
-`CC_EXIT(t[, ret])` 和 `CC_END(t[, ret])` 可以带一个可选参数，作为任务结束后的返回值，用来实现类似 promise 或 future 的语义。
+`CC_EXIT(t[, ret])` 和 `CC_END(t[, ret])` 可以带一个可选参数，作为任务结束后的返回值，用来实现类似 promise 或 future 的语义。`CC_END(t, value)` 只有在正常流程或 abort 流程实际执行到 `CC_END` 时才会写入结束值，详见[***`CC_END` 结束值赋值规则***](REFERENCE.zh-CN.md#cc_end-结束值赋值规则)。
 
 `CC_AWAIT(t, child[, var])` 的第 3 个参数可选。子任务 `child` 结束后，它的返回值会写入 `var`。
 

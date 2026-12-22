@@ -180,7 +180,7 @@ The `t` parameter is a pointer-to-pointer used for both input and output. Tasks 
 
 ## Task Return Values
 
-`CC_EXIT(t[, ret])` and `CC_END(t[, ret])` accept an optional completion value, providing promise/future-like semantics.
+`CC_EXIT(t[, ret])` and `CC_END(t[, ret])` accept an optional completion value, providing promise/future-like semantics. `CC_END(t, value)` assigns only when normal or abort execution actually reaches `CC_END`; see [***`CC_END` completion-value assignment rules***](REFERENCE.md#cc_end-completion-value-assignment-rules).
 
 The third argument of `CC_AWAIT(t, child[, var])` is optional. When `child` ends, its completion value is assigned to `var`.
 

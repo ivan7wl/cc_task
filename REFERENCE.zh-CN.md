@@ -300,9 +300,21 @@ CC_END(t);
 CC_END(t, value);
 ```
 
-协程任务体代码块结束。`value` 为可选的任务结束值，不指定时任务结束值为 `void`。返回值可以通过 `cc_task_ret()` 读取。
+协程任务体代码块结束，并写入可选的任务结束值。`value` 不指定时任务结束值为 `void`。返回值可以通过 `cc_task_ret()` 读取。`CC_END(t, value)` 是否赋值，见下一节。
 
 `CC_END()` 后如果有后继任务，会尾调用运行后继（参见[***注意事项***](README.zh-CN.md#%E6%B3%A8%E6%84%8F%E4%BA%8B%E9%A1%B9)章节），否则返回 `cc_tr_end` 给调用 `cc_task_resume()` 的调用者。
+
+### `CC_END` 结束值赋值规则
+
+`CC_END(t, value)` 只有在正常流程或 abort 流程实际执行到 `CC_END` 时才会写入结束值：
+
+| 任务体组合 | 正常流程 | abort 流程 |
+|---|---|---|
+| 无 `CC_CATCH`，无 `CC_FINALLY` | 运行到 `CC_END`，赋值 | 直接结束，不经过 `CC_END`，不赋值 |
+| 仅 `CC_CATCH` | 运行到 `CC_CATCH` 后结束，不赋值 | 跳到 `CC_CATCH`，再运行到 `CC_END`，赋值 |
+| 有 `CC_FINALLY` | 跳到 `CC_FINALLY`，再运行到 `CC_END`，赋值 | 跳到 `CC_FINALLY`，再运行到 `CC_END`，赋值 |
+
+仅有 `CC_CATCH`、没有 `CC_FINALLY` 时，正常结束如需指定结束值，在到达 `CC_CATCH` 之前手动 `CC_EXIT(t, value)`。`CC_EXIT` 立刻结束，不走上面的 `CC_END` 路径。
 
 ### `CC_EXIT`
 
@@ -409,9 +421,7 @@ CC_THROW_ON(t, cond);
 CC_CATCH(t):
 ```
 
-承接”异常“：写在可选的 `CC_FINALLY` 和 `CC_END` 前面。注意冒号不能省掉。
-
-没有 `CC_FINALLY` 时，正常流程跑到这里就结束（如果正常结束需要返回值，在前面用 `CC_EXIT(t, value)`）；有 `CC_FINALLY` 时，正常流程跳过 abort 专属代码，先进入 `CC_FINALLY` 再结束。`CC_CATCH():` 到 `CC_FINALLY():` 之间的代码是 abort 处理流程。参见 `cc_task_abort()`。
+承接”异常“：写在可选的 `CC_FINALLY` 和 `CC_END` 前面。注意冒号不能省掉。`CC_CATCH():` 之后是 abort 处理流程。结束值规则见[***`CC_END` 结束值赋值规则***](#cc_end-结束值赋值规则)。参见 `cc_task_abort()`。
 
 ### `CC_FINALLY`
 
@@ -423,7 +433,7 @@ CC_FINALLY(t):
 
 同时有两个标签时，abort 先执行 `CC_CATCH`，再自然落入 `CC_FINALLY`；正常完成跳过 CATCH 代码，只执行 `CC_FINALLY`。没有 `CC_CATCH` 时，正常完成和 abort 都直接进入 `CC_FINALLY`。一个任务体最多写一个 `CC_FINALLY`。
 
-清理代码不能再次挂起或迁移。`CC_EXIT` 和直接 `return` 不会进入 `CC_FINALLY`。提前结束但仍要走公共清理时，用 `CC_FINALIZE()`。
+清理代码不能再次挂起或迁移。`CC_EXIT` 和直接 `return` 不会进入 `CC_FINALLY`。提前结束但仍要走公共清理时，用 `CC_FINALIZE()`。结束值规则见[***`CC_END` 结束值赋值规则***](#cc_end-结束值赋值规则)。
 
 ```c
     CC_BEGIN(t);

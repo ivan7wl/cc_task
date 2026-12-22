@@ -21,8 +21,12 @@
                                         return cc_task_call(cc_up_, cc_up_, cc_up_->ctx);           \
                                     } while (0)
 
-// end of the task body, the optional end value goes to cc_task_ret()
+// end of the task body, and assign the optional end value which goes to cc_task_ret()
 // usage: CC_END(t) or CC_END(t, end_value)
+// CC_END(t, value) assigns value only when [normal, abort] execution reaches CC_END:
+//   no CATCH/FINALLY: [normal] reach CC_END and assign; [abort] end task without CC_END, no assign
+//   CATCH only:       [normal] run to CATCH then end, no assign; [abort] jump to CATCH, then reach CC_END and assign
+//   with FINALLY:     [normal] and [abort] both jump to FINALLY, then reach CC_END and assign
 #define CC_END(t, ...)              __VA_OPT__(CC_PORT_SET_TASK_RET((cc_uintptr)(__VA_ARGS__));)    \
                                     break;                                                          \
                                     case CC_LC_DONE: return cc_tr_end;                              \
@@ -48,7 +52,9 @@
                                     } while (0)
 
 // catch an abort from cc_task_abort() and CC_THROW_ON()
-// normal completion skips CC_CATCH() and jumps to CC_FINALLY() if exists (use CC_EXIT() for a normal end value)
+// normal completion that reaches CC_CATCH ends the task and skips CC_END,
+// unless CC_FINALLY is present: then it jumps to CC_FINALLY and still runs CC_END
+// use CC_EXIT() beforehand when a normal end value is needed without CC_FINALLY
 // usage: CC_CATCH(t):
 // cc_task_abort(target) marks a suspended target; resume it to jump to CC_CATCH()
 // for self abort use CC_THROW_ON()
