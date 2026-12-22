@@ -357,6 +357,28 @@ static void test_abort_while_waiting(void)
     CHECK(cc_future_resolve(&s_future, 1, cc_future_wake, CC_NULL) == CC_FALSE);
 }
 
+static void test_spurious_wake(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
+
+    s_future = (cc_future_t){ 0 };
+    cc_task_t *t = make_waiter(mem, sizeof(mem), &s_future);
+    CHECK(t != CC_NULL);
+    cc_task_t *cur = t;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == t);
+
+    // Resuming a still-linked waiter is only a spurious wake: park it again.
+    cur = t;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == t);
+    CHECK(CC_CTX(t, waiter_ctx_t)->after == 0 && CC_CTX(t, waiter_ctx_t)->finals == 0);
+    CHECK(CC_CTX(t, waiter_ctx_t)->waiter.task == t && !cc_task_ended(t));
+
+    CHECK(cc_future_resolve(&s_future, 0x68, cc_future_wake, CC_NULL) == CC_TRUE);
+    CHECK(CC_CTX(t, waiter_ctx_t)->after == 1);
+    CHECK(CC_CTX(t, waiter_ctx_t)->value == 0x68 && CC_CTX(t, waiter_ctx_t)->finals == 1);
+    CHECK(cc_task_ended(t));
+}
+
 static void test_external_abort_cleanup(void)
 {
     static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
@@ -702,6 +724,7 @@ int main(void)
     test_future_presuspend_evaluation();
     test_abort_before_await();
     test_abort_while_waiting();
+    test_spurious_wake();
     test_external_abort_cleanup();
     test_runner_waiters();
     test_nested_runner_wake();

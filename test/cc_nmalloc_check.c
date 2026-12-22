@@ -200,6 +200,35 @@ static void test_runner_init(void)
     CHECK(cc_task_ended(runner) == CC_TRUE && !runner->ext);
 }
 
+static void test_runner_empty_add(void)
+{
+    static CC_ALIGN(16) cc_u8 ma[CC_TASK_SIZE(sizeof(nm_ctx))];
+    static CC_ALIGN(16) cc_u8 mb[CC_TASK_SIZE(sizeof(nm_ctx))];
+    static CC_ALIGN(16) cc_u8 mc[CC_TASK_SIZE(sizeof(nm_ctx))];
+    static CC_ALIGN(16) cc_u8 storage[2048];
+    nm_ctx ca = { 0 }, cb = { 10 }, cc = { 20 };
+    cc_task_t *a = cc_tconv_init(ma, sizeof(ma), nm_runner_body, &ca, sizeof(ca));
+    cc_task_t *b = cc_tconv_init(mb, sizeof(mb), nm_runner_body, &cb, sizeof(cb));
+    cc_task_t *c = cc_tconv_init(mc, sizeof(mc), nm_runner_body, &cc, sizeof(cc));
+    cc_task_t *runner = cc_runner_init_n(storage, cc_runner_size(2), 0);
+    CHECK(a && b && c && runner);
+
+    // Two inline nodes are available without an allocator; the third add must fail cleanly.
+    CHECK(cc_runner_add(runner, a) == CC_TRUE);
+    CHECK(cc_runner_add(runner, b) == CC_TRUE);
+    CHECK(cc_runner_add(runner, c) == CC_FALSE);
+    CHECK(a->ext && b->ext && !c->ext);
+
+    cc_task_t *cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(CC_CTX(a, nm_ctx)->value == 2 && CC_CTX(b, nm_ctx)->value == 12);
+    CHECK(CC_CTX(c, nm_ctx)->value == 20 && !cc_task_ended(c));
+    CHECK(cc_task_ended(a) && cc_task_ended(b) && cc_task_ended(runner));
+}
+
 static cc_tr_e nm_abort_body(cc_task_t *t, void *_, void *ctx)
 {
     nm_ctx *c = (nm_ctx *)ctx;
@@ -244,6 +273,7 @@ int main(void)
 #if CC_CFG_TASK_CONV
     test_conv_init();
     test_runner_init();
+    test_runner_empty_add();
     test_runner_abort();
 #endif
 #if CC_CFG_TASK_STACKFUL

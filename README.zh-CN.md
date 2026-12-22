@@ -223,7 +223,7 @@ cc_task_t *runner = cc_runner_new(a, b);
 while (cc_task_resume(&runner) != cc_tr_end);
 ```
 
-runner 也是一个任务，可以用 `CC_AWAIT(t, runner)` 等待整组结束。任务组尚未结束时，可以用 `cc_runner_add()` 动态添加任务。runner 可以嵌套，即可以把 runner 加入到另一个 runner 中。
+runner 也是一个任务，可以用 `CC_AWAIT(t, runner)` 等待整组结束。可以先创建空 runner，任务组尚未结束时再用 `cc_runner_add()` 动态添加任务。runner 可以嵌套，即可以把 runner 加入到另一个 runner 中。
 
 runner 默认是 join-all 语义。调用 `cc_runner_set_join_any(runner, &any)` 切换成 join-any：每当有子任务结束，runner 都会把该子任务信息写入 `any`；非最后一个任务结束时返回 `cc_tr_any`，最后一个任务结束时写完 `any`（`any.last == CC_TRUE`）并直接返回 `cc_tr_end` 结束 runner。
 

@@ -881,7 +881,7 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t);
 
 ## 任务并发
 
-`cc_runner` 把多个无栈或有栈任务组成一个可 await 的任务组，在单线程内协作式并发运行。接口在 `CC_CFG_RUNNER=1` 时声明，`new` 接口和 `cc_runner_add()` 还要求 `CC_CFG_USE_MALLOC=1`。
+`cc_runner` 把多个无栈或有栈任务组成一个可 await 的任务组，在单线程内协作式并发运行。接口在 `CC_CFG_RUNNER=1` 时声明，`new` 接口还要求 `CC_CFG_USE_MALLOC=1`。可以创建空 runner（`n == 0`），之后再用 `cc_runner_add()` 加入任务。
 
 runner 本身也是 `cc_task_t`，用 `cc_task_resume()` 推动。每次恢复 runner 会运行就绪队列头部的一个任务，任务 yield 后回到就绪队列尾部。
 
@@ -980,9 +980,9 @@ void cc_runner_set_join_any(cc_task_t *runner, CC_OUT CC_NULLABLE cc_runner_any_
 cc_size cc_runner_size(int n);
 ```
 
-返回创建包含 `n` 个初始任务的 runner 所需的字节数，包括任务头和内部节点。`n <= 0` 或内部上下文大于 65535 字节时返回 `0`。
+返回创建包含 `n` 个初始任务的 runner 所需的字节数，包括任务头和内部节点。`n` 可以为 `0`。`n < 0` 或内部上下文大于 65535 字节时返回 `0`。
 
-`cc_runner_init_n()` 和 `cc_runner_init_a()` 的 `size` 不能小于这个值。
+`cc_runner_init_n()` 和 `cc_runner_init_a()` 的 `size` 不能小于这个值。`size` 更大时，多出来且能放下完整节点的空间会进入空闲节点池，供后续 `cc_runner_add()` 使用。
 
 ### `cc_runner_new`
 
@@ -990,7 +990,7 @@ cc_size cc_runner_size(int n);
 #define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
 ```
 
-变参便捷宏，自动计算任务数量。分配并返回一个包含这些任务的新 runner，不立即运行。失败返回 `NULL`，输入任务保持不变。
+变参便捷宏，自动计算任务数量。分配并返回一个包含这些任务的新 runner，不立即运行。可以写成 `cc_runner_new()` 创建空 runner。失败返回 `NULL`，输入任务保持不变。
 
 runner 生命周期结束时库会自动释放它的内存；组内任务仍按各自的创建方式管理内存。
 
@@ -1000,7 +1000,7 @@ runner 生命周期结束时库会自动释放它的内存；组内任务仍按�
 cc_task_t *cc_runner_new_n(int n, ...);
 ```
 
-功能与 `cc_runner_new()` 相同，但显式指定任务数量，`n` 后面必须跟 `n` 个任务指针。`n <= 0`、任务不满足创建要求或 `CC_PORT_MALLOC()` 失败时返回 `NULL`。
+功能与 `cc_runner_new()` 相同，但显式指定任务数量，`n` 后面必须跟 `n` 个任务指针。`n` 可以为 `0`。`n < 0`、任务不满足创建要求或 `CC_PORT_MALLOC()` 失败时返回 `NULL`。
 
 ### `cc_runner_new_a`
 
@@ -1016,7 +1016,7 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
 ```
 
-在调用方提供的 `mem` 上初始化 runner，不立即运行，`n` 后面必须跟 `n` 个任务指针。成功时返回值就是 `mem`。`size` 小于 `cc_runner_size(n)`、任务不满足创建要求时返回 `NULL`，输入任务保持不变。
+在调用方提供的 `mem` 上初始化 runner，不立即运行，`n` 后面必须跟 `n` 个任务指针。`n` 可以为 `0`。成功时返回值就是 `mem`。`size` 小于 `cc_runner_size(n)`、任务不满足创建要求时返回 `NULL`，输入任务保持不变。`size` 大于 `cc_runner_size(n)` 时，多出来且能放下完整节点的空间进入空闲节点池。
 
 `mem` 在 runner 整个使用期间必须保持有效，并按 `cc_task_t` 对齐。此接口本身不分配内存，runner 结束时也不释放 `mem`。
 
@@ -1036,7 +1036,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 把 `task` 加入尚未结束的 `runner`，成功返回 `CC_TRUE`。`task` 不能是 runner 本身、当前正在运行的任务或已加入其他 runner 的任务，其余要求与创建时相同。向已 abort 或已 cancel 的 runner 添加任务时，新任务会立即被标记为 abort。
 
-添加时优先复用已结束任务留下的内部节点，没有空闲节点时通过 `CC_PORT_MALLOC()` 分配。runner 已结束、任务不满足要求、任务数达到上限或分配失败时返回 `CC_FALSE`，不修改 `task`。外部在 runner 等待时添加任务后，需要再次恢复 runner。
+添加时优先复用空闲内部节点。由 `cc_runner_new*()` 创建的 runner 在没有空闲节点时通过 `CC_PORT_MALLOC()` 分配；由 `cc_runner_init*()` 创建的 retained runner，以及 `CC_CFG_USE_MALLOC=0` 时，只使用空闲节点，池空则返回 `CC_FALSE`。runner 已结束、任务不满足要求、任务数达到上限或无法取得节点时返回 `CC_FALSE`，不修改 `task`。外部在 runner 等待时添加任务后，需要再次恢复 runner。
 
 ## 平台适配和裁剪
 

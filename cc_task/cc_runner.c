@@ -79,7 +79,7 @@ void cc_runner_set_join_any(cc_task_t *runner, CC_OUT CC_NULLABLE cc_runner_any_
 
 cc_size cc_runner_size(int n)
 {
-    if (CC_UNLIKELY(CHK && n <= 0))
+    if (CC_UNLIKELY(CHK && n < 0))
     {
         return 0;
     }
@@ -168,7 +168,7 @@ static cc_bool _validate_tasks(const runner_ctx_t *ctx, int n, const cc_task_t *
     return CC_TRUE;
 }
 
-static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
+static cc_task_t *_runner_post_init(void *mem, cc_size size, int n, cc_u32 flags)
 {
     cc_task_t *runner    = (cc_task_t *)mem;
     runner_ctx_t *ctx    = CC_CTX(runner, runner_ctx_t);
@@ -181,9 +181,18 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
         return CC_NULL;
     }
 
+    cc_size fixed     = CC_OFFSETOF(runner_ctx_t, nodes);
+    cc_size max_nodes = (0xFFFFu - fixed) / sizeof(run_node_t);
+    cc_size cap       = (cc_size)n;
+    if (size >= CC_TASK_SIZE(fixed))
+    {
+        cap = cc_max(cap, (size - CC_TASK_SIZE(fixed)) / sizeof(run_node_t));
+    }
+    cap = cc_min(cap, max_nodes);
+
     // add current to runner, handover next
     runner->next     = self_task ? self_task->next : CC_NULL;
-    runner->ctx_size = (cc_u16)(CC_OFFSETOF(runner_ctx_t, nodes) + (cc_size)n * sizeof(run_node_t));
+    runner->ctx_size = (cc_u16)(fixed + cap * sizeof(run_node_t));
     runner->flags    = flags | cc_tf_runner;
     runner->fn       = (void (*)(void))_runner_body;
     runner->ext      = CC_NULL;
@@ -195,7 +204,7 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
 
     ctx->any       = CC_NULL;
     ctx->alive     = (cc_u16)n;
-    ctx->capacity  = (cc_u16)n;
+    ctx->capacity  = (cc_u16)cap;
     ctx->seq       = (cc_u16)-1;
     ctx->cancelled = CC_FALSE;
     ctx->running   = CC_FALSE;
@@ -204,6 +213,17 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     {
         run_node_t *node = &ctx->nodes[i];
         _attach_node(runner, node, node->task, node_flag_none);
+    }
+
+    for (cc_size i = (cc_size)n; i < cap; ++i)
+    {
+        run_node_t *node  = &ctx->nodes[i];
+        node->task        = CC_NULL;
+        node->original_fn = CC_NULL;
+        node->runner      = runner;
+        node->flags       = node_flag_none;
+        node->state       = run_state_free;
+        cc_list_add(&ctx->free, node, link);
     }
 
     if (self_task)
@@ -227,7 +247,7 @@ static cc_task_t *_runner_vinit(void *mem, cc_size size, int n, cc_u32 flags, va
     {
         ctx->nodes[i].task = va_arg(ap, cc_task_t *);
     }
-    return _runner_post_init(mem, n, flags);
+    return _runner_post_init(mem, size, n, flags);
 }
 
 cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...)
@@ -254,7 +274,7 @@ static cc_task_t *_runner_ainit(void *mem, cc_size size, int n, cc_u32 flags,
     {
         ctx->nodes[i].task = tasks[i];
     }
-    return _runner_post_init(mem, n, flags);
+    return _runner_post_init(mem, size, n, flags);
 }
 
 cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tasks[])
@@ -314,6 +334,8 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[])
     return runner;
 }
 
+#endif // CC_CFG_USE_MALLOC
+
 cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 {
     // do not support runner add self or current task
@@ -332,16 +354,29 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
     run_node_t *node;
     cc_u8 flags = node_flag_none;
 
-    if (cc_list_is_empty(&ctx->free, link))
+    if (!cc_list_is_empty(&ctx->free, link))
     {
+        node = _list_pop(&ctx->free);
+    }
+    else
+    {
+#if CC_CFG_USE_MALLOC
+        if (runner->flags & cc_tf_retain)
+        {
+            return CC_FALSE;
+        }
+
         node = (run_node_t *)CC_PORT_MALLOC(sizeof(*node));
         if (CC_UNLIKELY(!node))
         {
             return CC_FALSE;
         }
+
         flags = node_flag_dynamic;
+#else
+        return CC_FALSE;
+#endif
     }
-    else node = _list_pop(&ctx->free);
 
     if (CC_UNLIKELY(ctx->cancelled))
     {
@@ -353,8 +388,6 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
     ctx->alive++;
     return CC_TRUE;
 }
-
-#endif // CC_CFG_USE_MALLOC
 
 //--------------------------------------------------------------------------------------------------------
 

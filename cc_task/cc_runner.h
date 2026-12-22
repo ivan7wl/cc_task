@@ -44,21 +44,26 @@ void cc_runner_wake(cc_task_t *task, void *arg);
  *  Non-NULL enables join-any and writes each completion into *any; NULL restores join-all. */
 void cc_runner_set_join_any(cc_task_t *runner, CC_OUT CC_NULLABLE cc_runner_any_t *any);
 
-/** Return bytes required for n initial tasks, or 0 on failure. */
+/** Return bytes required for n initial tasks, or 0 on failure. n may be 0. */
 cc_size cc_runner_size(int n);
 
 /** Initialize a retained runner on mem, with n variadic tasks.
  *  size must be >= cc_runner_size(n). Input tasks must be distinct and not
- *  already managed by a runner. Return NULL on failure. */
+ *  already managed by a runner. n may be 0. Return NULL on failure. */
 cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
 
 /** Array form of cc_runner_init_n(). Return NULL on failure. */
 cc_task_t *cc_runner_init_a(void *mem, cc_size size, int n, cc_task_t *const tasks[]);
 
+/** Add a task into runner. Return CC_FALSE on failure.
+ *  Input task must not already managed by any runner.
+ *  A task added to an aborted or cancelled runner is immediately marked for abort. */
+cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
+
 #if CC_CFG_USE_MALLOC
 
 /** Return a runner with n variadic tasks, or NULL on failure.
- *  Input tasks must be distinct and not already managed by a runner. */
+ *  Input tasks must be distinct and not already managed by a runner. n may be 0. */
 cc_task_t *cc_runner_new_n(int n, ...);
 
 /** Array form of cc_runner_new_n(). Return NULL on failure. */
@@ -66,11 +71,6 @@ cc_task_t *cc_runner_new_a(int n, cc_task_t *const tasks[]);
 
 /** Convenience wrapper of cc_runner_new_n() for a variadic task list */
 #define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
-
-/** Add a task into runner. Return CC_FALSE on failure.
- *  Input task must not already managed by any runner.
- *  A task added to an aborted or cancelled runner is immediately marked for abort. */
-cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 #endif // CC_CFG_USE_MALLOC
 

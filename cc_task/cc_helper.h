@@ -26,6 +26,18 @@
 #define CC_ALIGN_DOWN(n, a)         ((n) & ~((a) - 1))
 #define CC_ALIGN_UP(n, a)           (((n) + ((a) - 1)) & ~((a) - 1))
 
+#define cc_min(a, b)                ({                                         \
+                                        __typeof__(a) _a = (a);                \
+                                        __typeof__(b) _b = (b);                \
+                                        _a < _b ? _a : _b;                     \
+                                    })
+
+#define cc_max(a, b)                ({                                         \
+                                        __typeof__(a) _a = (a);                \
+                                        __typeof__(b) _b = (b);                \
+                                        _a > _b ? _a : _b;                     \
+                                    })
+
 //--------------------------------------------------------------------------------------------------------
 // compiler
 

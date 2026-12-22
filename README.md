@@ -223,7 +223,7 @@ cc_task_t *runner = cc_runner_new(a, b);
 while (cc_task_resume(&runner) != cc_tr_end);
 ```
 
-A runner is also a task, so `CC_AWAIT(t, runner)` can wait for the entire group to finish. While the group is still active, `cc_runner_add()` can dynamically add tasks. Runners can be nested: a runner can be added to another runner.
+A runner is also a task, so `CC_AWAIT(t, runner)` can wait for the entire group to finish. An empty runner can be created first, and while the group is still active `cc_runner_add()` can dynamically add tasks. Runners can be nested: a runner can be added to another runner.
 
 By default a runner has join-all semantics. Call `cc_runner_set_join_any(runner, &any)` to switch it to join-any: each time a child task ends, the runner writes that child's task pointer, end value, completion sequence, and whether it was the last one into `any`. Non-last completions return `cc_tr_any`; the last completion writes `any` with `any.last == CC_TRUE` and ends the runner directly with `cc_tr_end`.
 

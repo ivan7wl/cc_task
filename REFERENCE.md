@@ -881,7 +881,7 @@ Returns `CC_TRUE` if the 16-byte canary at the bottom of the coroutine stack has
 
 ## Task Concurrency
 
-`cc_runner` combines multiple stackless or stackful tasks into an awaitable task group that runs cooperatively on a single thread. The interfaces are declared when `CC_CFG_RUNNER=1`. The `new` interfaces and `cc_runner_add()` also require `CC_CFG_USE_MALLOC=1`.
+`cc_runner` combines multiple stackless or stackful tasks into an awaitable task group that runs cooperatively on a single thread. The interfaces are declared when `CC_CFG_RUNNER=1`. The `new` interfaces also require `CC_CFG_USE_MALLOC=1`. An empty runner (`n == 0`) can be created and later filled with `cc_runner_add()`.
 
 A runner is itself a `cc_task_t` and is driven with `cc_task_resume()`. Each resume of a runner runs the task at the head of the ready queue. After a task yields, it returns to the tail of the ready queue.
 
@@ -980,9 +980,9 @@ Sets the join-any output slot of a runner that has not ended. Passing a non-`NUL
 cc_size cc_runner_size(int n);
 ```
 
-Returns the number of bytes required to create a runner with `n` initial tasks, including the task header and internal nodes. Returns `0` if `n <= 0` or the internal context exceeds 65535 bytes.
+Returns the number of bytes required to create a runner with `n` initial tasks, including the task header and internal nodes. `n` may be `0`. Returns `0` if `n < 0` or the internal context exceeds 65535 bytes.
 
-The `size` passed to `cc_runner_init_n()` and `cc_runner_init_a()` must not be smaller than this value.
+The `size` passed to `cc_runner_init_n()` and `cc_runner_init_a()` must not be smaller than this value. Extra bytes that fit whole nodes become free slots for later `cc_runner_add()`.
 
 ### `cc_runner_new`
 
@@ -990,7 +990,7 @@ The `size` passed to `cc_runner_init_n()` and `cc_runner_init_a()` must not be s
 #define cc_runner_new(...) cc_runner_new_n(CC_NARG(__VA_ARGS__), ##__VA_ARGS__)
 ```
 
-A variadic convenience macro that counts the tasks automatically. Allocates and returns a new runner containing these tasks without running it immediately. Returns `NULL` on failure, leaving the input tasks unchanged.
+A variadic convenience macro that counts the tasks automatically. Allocates and returns a new runner containing these tasks without running it immediately. `cc_runner_new()` creates an empty runner. Returns `NULL` on failure, leaving the input tasks unchanged.
 
 When the runner's lifecycle ends, the library automatically frees its memory; tasks in the group retain the memory-management semantics of their respective creation functions.
 
@@ -1000,7 +1000,7 @@ When the runner's lifecycle ends, the library automatically frees its memory; ta
 cc_task_t *cc_runner_new_n(int n, ...);
 ```
 
-Works like `cc_runner_new()`, but takes an explicit task count. The `n` argument must be followed by `n` task pointers. Returns `NULL` if `n <= 0`, a task does not meet the creation requirements, or `CC_PORT_MALLOC()` fails.
+Works like `cc_runner_new()`, but takes an explicit task count. The `n` argument must be followed by `n` task pointers. `n` may be `0`. Returns `NULL` if `n < 0`, a task does not meet the creation requirements, or `CC_PORT_MALLOC()` fails.
 
 ### `cc_runner_new_a`
 
@@ -1016,7 +1016,7 @@ Array form of `cc_runner_new_n()`, where `tasks` points to `n` task pointers. Al
 cc_task_t *cc_runner_init_n(void *mem, cc_size size, int n, ...);
 ```
 
-Initializes a runner in caller-provided `mem` without running it immediately. The `n` argument must be followed by `n` task pointers. On success, returns `mem`. Returns `NULL`, leaving the input tasks unchanged, if `size` is smaller than `cc_runner_size(n)` or a task does not meet the creation requirements.
+Initializes a runner in caller-provided `mem` without running it immediately. The `n` argument must be followed by `n` task pointers. `n` may be `0`. On success, returns `mem`. Returns `NULL`, leaving the input tasks unchanged, if `size` is smaller than `cc_runner_size(n)` or a task does not meet the creation requirements. Extra bytes beyond `cc_runner_size(n)` that fit whole nodes become free slots.
 
 `mem` must remain valid for the runner's entire lifetime and be aligned to `cc_task_t`. This interface performs no allocation itself and does not free `mem` when the runner ends.
 
@@ -1036,7 +1036,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 Adds `task` to a `runner` that has not ended, returning `CC_TRUE` on success. `task` must not be the runner itself, the currently running task, or a task already managed by another runner; all other creation requirements apply. When adding to an aborted or cancelled runner, the new task is immediately marked for abort.
 
-When adding a task, the runner preferentially reuses an internal node left by an ended task; if none is free, it allocates a node with `CC_PORT_MALLOC()`. Returns `CC_FALSE`, without modifying `task`, if the runner has ended, the task does not meet the requirements, the task count reaches the limit, or allocation fails. If external code adds a task while the runner is waiting, it must resume the runner again.
+When adding a task, the runner preferentially reuses a free internal node. A runner created by `cc_runner_new*()` allocates a node with `CC_PORT_MALLOC()` when none is free; a retained runner created by `cc_runner_init*()`, and any runner when `CC_CFG_USE_MALLOC=0`, uses only free nodes and returns `CC_FALSE` when the pool is empty. Returns `CC_FALSE`, without modifying `task`, if the runner has ended, the task does not meet the requirements, the task count reaches the limit, or no node is available. If external code adds a task while the runner is waiting, it must resume the runner again.
 
 ## Platform Porting and Feature Trimming
 

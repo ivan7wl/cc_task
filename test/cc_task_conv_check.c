@@ -176,9 +176,31 @@ static cc_tr_e exec_zero_ctx(cc_task_t *t, void *_, void *ctx)
     CC_END(t);
 }
 
+typedef struct
+{
+    int data[4];
+} overlap_ctx;
+
+static cc_tr_e overlap_body(cc_task_t *t, void *_, void *ctx)
+{
+    overlap_ctx *c = (overlap_ctx *)ctx;
+
+    CC_BEGIN(t);
+    CC_END(t, c->data[0] * 100 + c->data[1] * 10 + c->data[2]);
+}
+
+static cc_tr_e overlap_start(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    return cc_tconv_exec(overlap_body, &CC_CTX(t, overlap_ctx)->data[1], 3 * sizeof(int));
+    CC_END(t);
+}
+
 static void test_conv_exec(void)
 {
     static CC_ALIGN(16) cc_u8 mem[CC_TASK_SIZE(sizeof(conv_ctx))];
+    static CC_ALIGN(16) cc_u8 overlap_mem[CC_TASK_SIZE(sizeof(overlap_ctx))];
     conv_ctx initial = { 2, 0x41 };
     cc_task_t *t = cc_tconv_init(mem, sizeof(mem), exec_start, &initial, sizeof(initial));
 
@@ -205,6 +227,14 @@ static void test_conv_exec(void)
     CHECK(cc_task_resume(&t) == cc_tr_end);
     CHECK(CTX(t)->step == 2);
     CHECK(cc_task_ret() == 0);
+    CHECK(cc_task_ended(t) == CC_TRUE);
+
+    overlap_ctx overlap = { { 1, 2, 3, 4 } };
+    t = cc_tconv_init(overlap_mem, sizeof(overlap_mem), overlap_start, &overlap, sizeof(overlap));
+    CHECK(t);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(cc_task_ret() == 234); // overlapping move: {2, 3, 4} replaces data[0..2]
+    CHECK(CC_CTX(t, overlap_ctx)->data[3] == 4);
     CHECK(cc_task_ended(t) == CC_TRUE);
 }
 

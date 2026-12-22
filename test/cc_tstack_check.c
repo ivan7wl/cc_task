@@ -898,6 +898,53 @@ static void test_exec(void)
 }
 
 //--------------------------------------------------------------------------------------------------------
+// exec with an overlapping source inside the current ctx
+
+typedef struct
+{
+    int data[4];
+} tstack_overlap_ctx;
+
+static cc_tr_e body_overlap_exec(cc_task_t *t, void *_, void *ctx)
+{
+    tstack_overlap_ctx *c = (tstack_overlap_ctx *)ctx;
+
+    CC_UNUSED(t, _);
+    cc_tstack_exit((cc_uintptr)(c->data[0] * 100 + c->data[1] * 10 + c->data[2]));
+}
+
+static cc_tr_e body_overlap_start(cc_task_t *t, void *_, void *ctx)
+{
+    tstack_overlap_ctx *c = (tstack_overlap_ctx *)ctx;
+
+    CC_UNUSED(t, _);
+    if (!cc_tstack_yield())
+    {
+        return cc_tr_end;
+    }
+    return cc_tstack_conv_exec(body_overlap_exec, &c->data[1], 3 * sizeof(int));
+}
+
+static void test_exec_overlap(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[4096];
+    tstack_overlap_ctx initial = { { 1, 2, 3, 4 } };
+    cc_task_t *t = cc_tstack_conv_init(mem, sizeof(mem), body_overlap_start, &initial, sizeof(initial));
+    CHECK(t);
+    if (!t)
+    {
+        return;
+    }
+
+    cc_task_t *cur = t;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(cc_task_ret() == 234);
+    CHECK(CC_CTX(t, tstack_overlap_ctx)->data[3] == 4);
+    CHECK(cc_task_ended(t) == CC_TRUE);
+}
+
+//--------------------------------------------------------------------------------------------------------
 // one caller provided block: the caller passes a total size, the stack is what is left
 
 #define TSTACK_BLOCK    4096
@@ -1064,6 +1111,7 @@ int main(void)
     test_end_macro();
     test_size_limits();
     test_exec();
+    test_exec_overlap();
     test_init();
 #if CC_CFG_TASK_BLOCK
     test_block();

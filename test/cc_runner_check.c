@@ -79,6 +79,56 @@ static void test_ready_fifo(void)
     expect_trace("abAB");
 }
 
+static void test_empty_and_capacity(void)
+{
+    reset_trace();
+    cc_task_t *empty = cc_runner_new();
+    CHECK(empty != CC_NULL);
+    cc_task_t *cur = empty;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+
+    // An empty malloc-backed runner accepts dynamically allocated nodes.
+    cc_task_t *a = cc_tconv_new(yield_a, CC_NULL, 0);
+    cc_task_t *b = cc_tconv_new(yield_b, CC_NULL, 0);
+    empty = cc_runner_new();
+    CHECK(empty && a && b);
+    CHECK(cc_runner_add(empty, a) == CC_TRUE);
+    CHECK(cc_runner_add(empty, b) == CC_TRUE);
+
+    cur = empty;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == empty);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == empty);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == empty);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("abAB");
+
+    static CC_ALIGN(16) cc_u8 mem[512];
+    reset_trace();
+    a = cc_tconv_new(yield_a, CC_NULL, 0);
+    b = cc_tconv_new(yield_a, CC_NULL, 0);
+    cc_task_t *c = cc_tconv_new(yield_a, CC_NULL, 0);
+    cc_task_t *d = cc_tconv_new(yield_a, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_init_n(mem, cc_runner_size(3), 1, a);
+    CHECK(a && b && c && d && runner);
+
+    // The supplied storage has three inline slots; a retained runner never allocates more.
+    CHECK(cc_runner_add(runner, b) == CC_TRUE);
+    CHECK(cc_runner_add(runner, c) == CC_TRUE);
+    CHECK(cc_runner_add(runner, d) == CC_FALSE);
+    CHECK(!d->ext);
+
+    cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("aaaAAA");
+    CHECK(cc_task_ended(runner) == CC_TRUE);
+    cc_task_free(d);
+}
+
 static void test_ready_direct_resume(void)
 {
     static CC_ALIGN(16) cc_u8 task_mem[CC_TASK_SIZE(0)];
@@ -553,7 +603,7 @@ static void test_self_inclusive_runner(void)
 static void test_init_and_invalid_creation(void)
 {
 #if CC_CFG_RUNTIME_CHK
-    CHECK(cc_runner_size(0) == 0);
+    CHECK(cc_runner_size(0) > 0);
     CHECK(cc_runner_size(-1) == 0);
 #endif
     CHECK(cc_runner_size(1) > 0);
@@ -1427,6 +1477,7 @@ int main(void)
 {
 #if CC_CFG_USE_MALLOC && CC_CFG_TASK_CONV
     test_ready_fifo();
+    test_empty_and_capacity();
     test_ready_direct_resume();
     test_wait_wake();
     test_await_migration();

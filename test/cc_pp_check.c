@@ -2,6 +2,7 @@
 #include "cc_pp.h"
 
 // counting, up to CC_NARG_MAX
+CC_STATIC_ASSERT(CC_NARG() == 0, "narg 0");
 CC_STATIC_ASSERT(CC_NARG(a) == 1, "narg 1");
 CC_STATIC_ASSERT(CC_NARG(a, b) == 2, "narg 2");
 CC_STATIC_ASSERT(CC_NARG(a, b, c) == 3, "narg 3");
