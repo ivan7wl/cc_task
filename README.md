@@ -402,7 +402,9 @@ cc_task's stackful coroutines share the same `cc_task_t` abstraction as stackles
 
 For task concurrency, cc_task does not implement a scheduler. Instead, the runner provides a concurrent task group, and a runner is itself an awaitable `cc_task_t`, unified with ordinary coroutines.
 
-Resuming or awaiting a runner drives the tasks in the group in turn. A task in the group can also be resumed directly: for example, when a task is waiting for an external event, resume it directly to wake it once the event arrives. Runners can be nested — a group member can be another runner — forming a task tree, and aborting a runner aborts every task in the whole tree.
+Resuming or awaiting a runner drives the tasks in the group in turn. Runners can be nested — a group member can be another runner — forming a task tree, and aborting a runner aborts every task in the whole tree.
+
+When a task in the group is waiting for an external event, `cc_runner_wake()` appends it to the runner's ready tail without running it immediately; the caller later drives the top-level runner with `cc_task_resume()` or `cc_runner_schedule()`. To wake and run a waiting task immediately, call `cc_task_resume()` directly on it instead. Direct resume updates `*t` to the top-level runner.
 
 A runner is join-all by default: it ends only after every task in the group has ended. It also supports join-any mode, in which the runner returns `cc_tr_any` whenever a task in the group ends and the caller can query the finished task's information. After the last task has ended, keep driving the runner so that it ends itself and returns `cc_tr_end`.
 

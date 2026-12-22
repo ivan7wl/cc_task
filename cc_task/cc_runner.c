@@ -49,6 +49,7 @@ typedef struct _runner_ctx_t
     cc_u16          capacity;
     cc_bool         join_any;
     cc_bool         cancelled;
+    cc_bool         running;
     run_node_t      nodes[];
 } runner_ctx_t;
 
@@ -210,6 +211,7 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     ctx->capacity  = (cc_u16)n;
     ctx->join_any  = CC_FALSE;
     ctx->cancelled = CC_FALSE;
+    ctx->running   = CC_FALSE;
 
     for (int i = 0; i < n; ++i)
     {
@@ -628,121 +630,38 @@ static cc_tr_e _post_down(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
 }
 
 //--------------------------------------------------------------------------------------------------------
-// up: handle an external wake bypasses outer frames, so detach and explicitly post upwards
-
-static run_node_t *_detach_from_outer(cc_task_t *runner)
-{
-    run_node_t *outer = (run_node_t *)runner->ext;
-    if (!outer)
-    {
-        return CC_NULL;
-    }
-
-    if (CC_UNLIKELY(CHK && (outer->task != runner || !outer->runner)))
-    {
-        _runner_bug("cc_runner: invalid outer node");
-    }
-
-    if (outer->state == run_state_ready || outer->state == run_state_wait)
-    {
-        if (CC_UNLIKELY(CHK && (runner->fn != (void (*)(void))_resume_hook || !outer->original_fn)))
-        {
-            _runner_bug("cc_runner: invalid outer hook");
-        }
-
-        runner->fn = (void (*)(void))outer->original_fn;
-        cc_list_del(outer, link);
-    }
-    else if (CC_UNLIKELY(CHK))
-    {
-        _runner_bug("cc_runner: invalid outer state");
-    }
-
-    runner->ext        = CC_NULL;
-    outer->original_fn = CC_NULL;
-    outer->state       = run_state_running;
-    return outer;
-}
-
-static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret);
-
-static cc_tr_e _bubble_result(run_node_t *outer, cc_tr_e ret)
-{
-    return outer ? _post_up(outer->runner, outer, ret) : ret;
-}
-
-static cc_tr_e _resume_next(run_node_t *outer, cc_task_t *next, const char *what)
-{
-    if (CC_UNLIKELY(CHK && (next->ext || !next->fn)))
-    {
-        _runner_bug(what);
-    }
-
-    if (!outer)
-    {
-        return cc_task_call(next, next, next->ctx);
-    }
-
-    outer->task = next;
-    cc_tr_e ret = cc_task_call(next, next, next->ctx);
-    return _post_up(outer->runner, outer, ret);
-}
-
-static cc_tr_e _post_up(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
-{
-    run_node_t *outer = _detach_from_outer(runner);
-    ret = _update_runner(runner, node, ret);
-
-    if (ret == cc_tr_any && _runner_ctx(runner)->join_any && runner->next)
-    {
-        cc_task_t *next = runner->next;
-        runner->next    = CC_NULL;
-        return _resume_next(outer, next, "cc_runner: invalid any continuation");
-    }
-
-    if (ret == cc_tr_end)
-    {
-        cc_task_t *next = cc_task_finish(runner);
-        if (next)
-        {
-            return _resume_next(outer, next, "cc_runner: invalid end continuation");
-        }
-    }
-
-    return _bubble_result(outer, ret);
-}
-
-//--------------------------------------------------------------------------------------------------------
 
 static cc_tr_e _resume_hook(cc_task_t *task, void *_, void *ctx_mem)
 {
     CC_UNUSED(_, ctx_mem);
     run_node_t *node = (run_node_t *)task->ext;
-    if (CC_UNLIKELY(CHK && (node->task != task ||
+    if (CC_UNLIKELY(CHK && (!node || node->task != task || !node->runner ||
                             (node->state != run_state_ready && node->state != run_state_wait))))
     {
         _runner_bug("cc_runner: invalid resume hook");
     }
 
     cc_task_t *runner = node->runner;
-    cc_tconv_func fn  = node->original_fn;
-
     cc_list_del(node, link);
-    task->fn  = (void (*)(void))fn;
-    task->ext = CC_NULL;
+    node->state = run_state_ready; // already hooked, must not go through _ready_push()
+    cc_list_add(&_runner_ctx(runner)->ready, node, link);
 
-    node->state = run_state_running;
-    cc_tr_e ret = cc_task_call(task, task, task->ctx);
-    return _post_up(runner, node, ret);
+    if (CC_UNLIKELY(_runner_ctx(runner)->running))
+    {
+        CC_PORT_SET_CURRENT_TASK(runner);
+        return cc_tr_yield;
+    }
+
+    CC_MUSTTAIL return cc_task_call(runner, runner, runner->ctx);
 }
 
 static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
 {
     CC_UNUSED(_);
     runner_ctx_t *ctx = (runner_ctx_t *)ctx_mem;
-    if (CC_UNLIKELY(CHK && cc_task_ended(runner)))
+    if (CC_UNLIKELY(CHK && (cc_task_ended(runner) || ctx->running)))
     {
-        _runner_bug("cc_runner: ended body resumed");
+        _runner_bug("cc_runner: invalid runner body resume");
     }
 
     if (CC_UNLIKELY(ctx->alive == 0)) // final resume after join-any's last complete
@@ -769,13 +688,15 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
         _runner_bug("cc_runner: invalid ready node");
     }
 
-    task->fn    = (void (*)(void))node->original_fn;
-    task->ext   = CC_NULL;
-    node->state = run_state_running;
-    cc_tr_e ret = cc_task_call(task, task, task->ctx);
+    task->fn     = (void (*)(void))node->original_fn;
+    task->ext    = CC_NULL;
+    node->state  = run_state_running;
 
-    // _post_up handle a nested inner runner resumed externally, not by outer runner
-    return CC_UNLIKELY(runner->ext) ? _post_up(runner, node, ret) : _post_down(runner, node, ret);
+    ctx->running = CC_TRUE;
+    cc_tr_e ret  = cc_task_call(task, task, task->ctx);
+    ctx->running = CC_FALSE;
+
+    return _post_down(runner, node, ret);
 }
 
 #endif // CC_CFG_RUNNER

@@ -875,7 +875,13 @@ cc_bool cc_tstack_canary_hit(cc_task_t *t);
 
 `cc_runner` 把多个无栈或有栈任务组成一个可 await 的任务组，在单线程内协作式并发运行。接口在 `CC_CFG_RUNNER=1` 时声明，`new` 接口和 `cc_runner_add()` 还要求 `CC_CFG_USE_MALLOC=1`。
 
-runner 本身也是 `cc_task_t`，用 `cc_task_resume()` 推动。每次恢复 runner 会运行就绪队列头部的一个任务：任务 yield 后回到就绪队列尾部；runner 内的任务 wait 后，需要由外部直接恢复该任务；任务结束后从组内移除。没有就绪任务但仍有等待任务时，runner 返回 `cc_tr_wait`；所有组内任务结束后，runner 才结束。
+runner 本身也是 `cc_task_t`，用 `cc_task_resume()` 推动。每次恢复 runner 会运行就绪队列头部的一个任务，任务 yield 后回到就绪队列尾部。
+
+任务进入 wait 后，`cc_runner_wake()` 会把它以及沿途处于 wait 的外层 runner 追加到各自的就绪队尾，但不会立即执行；用方随后再通过 `cc_task_resume()` 或 `cc_runner_schedule()` 驱动顶层 runner。这种纯通知路径适合外部调度器驱动任务的场景。
+
+也可以用 `cc_task_resume(&member)` 唤醒并立即恢复 runner 中 wait 的任务。直接 resume 会把 `*t` 更新为顶层 runner。
+
+任务结束后从组内移除。没有就绪任务但仍有等待任务时，runner 返回 `cc_tr_wait`；所有组内任务结束后，runner 才结束。
 
 在其他任务中用 `CC_AWAIT(t, runner)` 可以等待整组结束，即 join-all。runner 可以嵌套。await 只等待任务组，不汇总各子任务的返回值。
 
@@ -956,7 +962,7 @@ CC_AWAIT(t, runner); // 等待组内剩余任务清理结束，且不 abort 当�
 void cc_runner_wake(cc_task_t *task, void *arg);
 ```
 
-将受 `cc_runner` 管理且处于 `wait` 状态的 `task`（以及沿途所有处于 `wait` 状态的外层嵌套 runner）移回各自的就绪队列，不立即执行任务；若 `task` 已在就绪队列中则不做任何事（幂等）。可直接作为 `cc_future_resolve()` / `cc_future_abort()` 的 `cb` 参数使用。
+将处于 `wait` 状态的 `task` 以及沿途处于 `wait` 状态的外层嵌套 runner 追加到各自的就绪队尾，不立即执行；调用方随后再驱动顶层 runner。与直接 `cc_task_resume()` 不同，这种纯通知路径不会立即运行成员，也不会更新 `*t`。可直接作为 `cc_future_resolve()` / `cc_future_abort()` 的 `cb` 参数使用。
 
 ### `cc_runner_schedule`
 

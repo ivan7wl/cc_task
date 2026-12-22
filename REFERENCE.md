@@ -875,7 +875,13 @@ Returns `CC_TRUE` if the 16-byte canary at the bottom of the coroutine stack has
 
 `cc_runner` combines multiple stackless or stackful tasks into an awaitable task group that runs cooperatively on a single thread. The interfaces are declared when `CC_CFG_RUNNER=1`. The `new` interfaces and `cc_runner_add()` also require `CC_CFG_USE_MALLOC=1`.
 
-A runner is itself a `cc_task_t` and is driven with `cc_task_resume()`. Each resume of a runner runs the task at the head of the ready queue. After a task yields, it returns to the tail of the ready queue. After a task in the runner waits, external code must resume that task directly. A task that ends is removed from the group. If no ready tasks remain but waiting tasks are still present, the runner returns `cc_tr_wait`. The runner ends only after every task in the group has ended.
+A runner is itself a `cc_task_t` and is driven with `cc_task_resume()`. Each resume of a runner runs the task at the head of the ready queue. After a task yields, it returns to the tail of the ready queue.
+
+After a task waits, `cc_runner_wake()` appends the task and any waiting ancestor runners to their ready tails without executing them immediately; the caller later drives the top-level runner with `cc_task_resume()` or `cc_runner_schedule()`. Use this notification-only path when an external scheduler drives the tasks.
+
+Alternatively, call `cc_task_resume(&member)` to wake and immediately resume a waiting task in the runner. Direct resume updates `*t` to the top-level runner.
+
+A task that ends is removed from the group. If no ready tasks remain but waiting tasks are still present, the runner returns `cc_tr_wait`. The runner ends only after every task in the group has ended.
 
 From another task, use `CC_AWAIT(t, runner)` to wait for the entire group, providing join-all semantics. Runners can be nested. Awaiting a runner only waits for the group; it does not aggregate the completion values of its child tasks.
 
@@ -956,7 +962,7 @@ CC_AWAIT(t, runner); // wait for remaining members to clean up without aborting 
 void cc_runner_wake(cc_task_t *task, void *arg);
 ```
 
-Moves a waiting `task` managed by a `cc_runner` (and every waiting ancestor runner along the nesting chain) back to its ready queue without executing it immediately; no-op if `task` is already ready (idempotent). It can be passed directly as the `cb` argument to `cc_future_resolve()` / `cc_future_abort()`.
+Appends a waiting `task` and every waiting ancestor runner to their ready tails without resuming them immediately. The caller drives the top-level runner later. Unlike direct `cc_task_resume()`, this notification-only path neither runs the member immediately nor updates `*t`. It can be passed directly as the `cb` argument to `cc_future_resolve()` / `cc_future_abort()`.
 
 ### `cc_runner_schedule`
 

@@ -402,7 +402,9 @@ cc_task 的有栈协程使用与无栈协程统一的 `cc_task_t` 任务抽象�
 
 针对任务的并发，cc_task 没有实现调度器，而是通过 runner 提供了一个并发任务组，且 runner 自身也是一个可 await 的 `cc_task_t` 任务，与普通协程统一。
 
-resume 或 await runner，可以推动组内的任务轮流运转。也可以直接 resume 组内的某个任务，比如组内的某个任务等待外部事件，在事件到来时直接 resume 唤醒。runner 可以嵌套级联，即 runner 组内的任务可以是另一个 runner 任务组，形成一颗任务树。abort runner 会 abort 整棵树中的所有任务。
+resume 或 await runner，可以推动组内的任务轮流运转。runner 可以嵌套级联，即 runner 组内的任务可以是另一个 runner 任务组，形成一颗任务树。abort runner 会 abort 整棵树中的所有任务。
+
+当组内某个任务处于 wait 状态等待外部事件时，`cc_runner_wake()` 会把它追加到 runner 的就绪队尾，但不会立即执行；调用方随后再通过 `cc_task_resume()` 或 `cc_runner_schedule()` 驱动顶层 runner。需要立唤醒并运行 wait 的任务时，可直接对任务调用 `cc_task_resume()`。直接 resume 会把任务链头更新为顶层 runner。
 
 runner 默认是 join-all 模式，即组内所有的任务全部结束后，runner 才结束自身。也支持 join-any 模式，即组内任意一个任务结束后 runner 都会返回 `cc_tr_any`，调用者此时可以查询结束任务的信息；直到最后一个任务结束后，继续推动 runner 自身结束，返回 `cc_tr_end`。
 
