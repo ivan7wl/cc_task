@@ -261,7 +261,7 @@ Returns `CC_TRUE` if abort has been requested for `t`, otherwise `CC_FALSE`. Thi
 void cc_task_clear_abort(cc_task_t *t);
 ```
 
-Clears the abort flag on a running task `t` (and resets `lc` when it is `CC_LC_ABORT`). Use this in a stackless task's `CC_CATCH` handler or a stackful task's recovery path to handle and consume an abort so it does not propagate to the parent on completion and the task may suspend again normally.
+Clears the abort flag on the current running task `t` (and resets `lc` when it is `CC_LC_ABORT`). `t` must be `cc_task_current()`. Use this in a stackless task's `CC_CATCH` handler or a stackful task's recovery path to handle and consume an abort so it does not propagate to the parent on completion and the task may suspend again normally.
 
 ### `CC_TASK_SIZE`
 

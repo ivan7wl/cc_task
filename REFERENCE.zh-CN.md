@@ -261,7 +261,7 @@ cc_bool cc_task_aborted(cc_task_t *t);
 void cc_task_clear_abort(cc_task_t *t);
 ```
 
-清除正在运行的任务 `t` 上的 abort 标记（并在 `lc` 为 `CC_LC_ABORT` 时将其复位）。用于在无栈任务的 `CC_CATCH` 或有栈任务的恢复路径中捕获并消化 abort：任务结束时不再向父任务传播 abort，后续也可以继续正常挂起。
+清除当前正在运行的任务 `t` 上的 abort 标记（并在 `lc` 为 `CC_LC_ABORT` 时将其复位）。`t` 必须是 `cc_task_current()`。用于在无栈任务的 `CC_CATCH` 或有栈任务的恢复路径中捕获并消化 abort：任务结束时不再向父任务传播 abort，后续也可以继续正常挂起。
 
 ### `CC_TASK_SIZE`
 
