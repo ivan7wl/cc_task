@@ -601,7 +601,7 @@ cc_tr_e cc_tconv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 
 Replaces the current stackless task's function and runs it immediately, returning the new body's `cc_tr_e`. Call it only from the current stackless task body, and return that result immediately on success. No new task object is allocated.
 
-`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
+`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. `ctx` may overlap the current task's ctx. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
 
 Returns `cc_tr_error` without modifying the current task if it is stackful or `ctx_size` exceeds its current capacity.
 
@@ -762,7 +762,7 @@ cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_siz
 
 Replaces the current stackful task's function and restarts it on the same stack. Call it only from the current stackful task body. Success does not return to the original body. No new task object is allocated, and the stack capacity is unchanged.
 
-`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
+`ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. `ctx` may overlap the current task's ctx. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
 
 Returns `cc_tr_error` without modifying the current task if it is not a running stackful task, or `ctx_size` exceeds its current capacity.
 
@@ -1064,7 +1064,7 @@ With `CC_CFG_TASK_STACKFUL=0`, no architecture assembly is used. Stackless corou
 
 ### `cc_port.h`
 
-All platform services used by the library go through these macros. Defaults are the C runtime's `malloc` and `free`, plus the compiler's `__builtin_memcpy` and `__builtin_memset`. Failure traps.
+All platform services used by the library go through these macros. Defaults are the C runtime's `malloc` and `free`, plus the compiler's `__builtin_memcpy`, `__builtin_memmove`, and `__builtin_memset`. Failure traps.
 
 Individual macros can be overridden with `-D`, or a project port file can be included with `-DCC_PORT_INCLUDE='"my_port.h"'`.
 
@@ -1073,6 +1073,7 @@ Individual macros can be overridden with `-D`, or a project port file can be inc
 | `CC_PORT_MALLOC(n)` | `malloc(n)` | Allocates memory. Used only with `CC_CFG_USE_MALLOC=1` |
 | `CC_PORT_FREE(p)` | `free(p)` | Frees memory |
 | `CC_PORT_MEMCPY(d, s, n)` | `__builtin_memcpy` | Copies memory |
+| `CC_PORT_MEMMOVE(d, s, n)` | `__builtin_memmove` | Copies memory; source and destination may overlap |
 | `CC_PORT_MEMSET(d, c, n)` | `__builtin_memset` | Zero-fills memory |
 | `CC_PORT_THREAD_LOCAL` | `_Thread_local` in C, `thread_local` in C++ | Storage class for the task slot |
 | `CC_PORT_TASK_SLOT()` | Default slot `cc_port_task_slot_default` | Per-thread task slot |

@@ -601,7 +601,7 @@ cc_tr_e cc_tconv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 
 在当前无栈任务上换一个函数，并立刻运行，返回新任务体的 `cc_tr_e`。只能在当前无栈任务体里调用，成功后原任务体必须立刻 `return` 这个结果。不分配新的任务对象。
 
-`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
+`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。`ctx` 可以与当前任务的 `ctx` 重叠。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
 
 当前任务是有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改当前任务。
 
@@ -762,7 +762,7 @@ cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_siz
 
 在当前有栈任务上换一个函数，并在同一栈上重新启动。只能在当前有栈任务体里调用。成功时不会返回到原任务体。不分配新的任务对象，栈的容量不变。
 
-`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
+`ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。`ctx` 可以与当前任务的 `ctx` 重叠。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
 
 当前任务不是正在运行的有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改当前任务。
 
@@ -1064,7 +1064,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 
 ### `cc_port.h`
 
-库用到的平台服务都走这些宏。默认是 C 运行库的 `malloc`、`free`，以及编译器的 `__builtin_memcpy`、`__builtin_memset`。失败时 trap。
+库用到的平台服务都走这些宏。默认是 C 运行库的 `malloc`、`free`，以及编译器的 `__builtin_memcpy`、`__builtin_memmove`、`__builtin_memset`。失败时 trap。
 
 `-D` 可以覆盖单个宏。用 `-DCC_PORT_INCLUDE='"my_port.h"'` 可以引入自己工程的 port 文件。
 
@@ -1073,6 +1073,7 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task);
 | `CC_PORT_MALLOC(n)` | `malloc(n)` | 分配内存。仅 `CC_CFG_USE_MALLOC=1` |
 | `CC_PORT_FREE(p)` | `free(p)` | 释放内存 |
 | `CC_PORT_MEMCPY(d, s, n)` | `__builtin_memcpy` | 复制内存 |
+| `CC_PORT_MEMMOVE(d, s, n)` | `__builtin_memmove` | 复制内存，允许源与目标重叠 |
 | `CC_PORT_MEMSET(d, c, n)` | `__builtin_memset` | 清零内存 |
 | `CC_PORT_THREAD_LOCAL` | C 里 `_Thread_local`，C++ 里 `thread_local` | 任务槽的存储类 |
 | `CC_PORT_TASK_SLOT()` | 默认槽 `cc_port_task_slot_default` | 本线程的任务槽 |

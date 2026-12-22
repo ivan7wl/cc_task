@@ -83,7 +83,7 @@ cc_tr_e cc_tconv_exec(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_size c
     {
         if (ctx)
         {
-            CC_PORT_MEMCPY(t->ctx, ctx, ctx_size);
+            CC_PORT_MEMMOVE(t->ctx, ctx, ctx_size);
         }
         else CC_PORT_MEMSET(t->ctx, 0, ctx_size);
     }

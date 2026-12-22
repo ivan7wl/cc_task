@@ -205,7 +205,7 @@ static void _cc_tstack_ctx_fill(cc_task_t *t, CC_NULLABLE const void *ctx, cc_si
     {
         if (ctx)
         {
-            CC_PORT_MEMCPY(t->ctx, ctx, n);
+            CC_PORT_MEMMOVE(t->ctx, ctx, n);
         }
         else CC_PORT_MEMSET(t->ctx, 0, n);
     }

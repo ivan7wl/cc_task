@@ -41,6 +41,10 @@ void free(void *);
 #define CC_PORT_MEMCPY(d, s, n)     __builtin_memcpy((d), (s), (n))
 #endif
 
+#ifndef CC_PORT_MEMMOVE
+#define CC_PORT_MEMMOVE(d, s, n)    __builtin_memmove((d), (s), (n))
+#endif
+
 #ifndef CC_PORT_MEMSET
 #define CC_PORT_MEMSET(d, c, n)     __builtin_memset((d), (c), (n))
 #endif
