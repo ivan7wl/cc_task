@@ -96,7 +96,7 @@ do                                                                              
     if (!cc_future_ready(cc_future_))                                                               \
     {                                                                                               \
         cc_future_link(cc_future_, (t), (waiter));                                                  \
-        CC_WAIT((t));                                                                               \
+        while ((waiter)->task != CC_NULL) { CC_WAIT((t)); }                                         \
         __VA_OPT__((__VA_ARGS__) = (waiter)->value;)                                                \
     }                                                                                               \
     else { __VA_OPT__((__VA_ARGS__) = cc_future_value(cc_future_);) }                               \
