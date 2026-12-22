@@ -1022,7 +1022,6 @@ static cc_tr_e any_owner(cc_task_t *t, void *_, void *ctx)
     for (;;)
     {
         CC_AWAIT(t, g_any_runner);
-        cc_runner_get_any(g_any_runner, &g_any);
         if (g_any_count < (int)(sizeof(g_any_list) / sizeof(g_any_list[0])))
         {
             g_any_list[g_any_count++] = g_any;
@@ -1034,7 +1033,6 @@ static cc_tr_e any_owner(cc_task_t *t, void *_, void *ctx)
         }
     }
 
-    CC_AWAIT(t, g_any_runner); // the last resume ends the runner
     mark('q');
     CC_END(t, 0xE9);
 }
@@ -1045,11 +1043,10 @@ static cc_tr_e any_cancel_owner(cc_task_t *t, void *_, void *ctx)
     CC_BEGIN(t);
     mark('p');
     CC_AWAIT(t, g_any_runner);
-    cc_runner_get_any(g_any_runner, &g_any);
     CHECK(g_any.ret == 0xB9 && g_any.seq == 0 && !g_any.last);
     mark((char)('0' + g_any.seq));
 
-    cc_runner_set_join_any(g_any_runner, CC_FALSE);
+    cc_runner_set_join_any(g_any_runner, CC_NULL);
     cc_runner_cancel(g_any_runner);
     CHECK(cc_task_aborted(g_any_runner) == CC_FALSE && cc_task_aborted(t) == CC_FALSE);
     CC_AWAIT(t, g_any_runner); // join-all waits for the loser's cleanup
@@ -1067,7 +1064,7 @@ static void test_join_any_cancel_owner(void)
     cc_task_t *loser  = cc_tconv_new(abort_wait_body, CC_NULL, 0);
     g_any_runner      = cc_runner_new(winner, loser);
     CHECK(winner && loser && g_any_runner);
-    cc_runner_set_join_any(g_any_runner, CC_TRUE);
+    cc_runner_set_join_any(g_any_runner, &g_any);
 
     cc_task_t *owner = cc_tconv_new(any_cancel_owner, CC_NULL, 0);
     CHECK(owner);
@@ -1095,25 +1092,21 @@ static void test_join_any_direct_resume(void)
     cc_task_t *b = cc_tconv_init(mem_b, sizeof(mem_b), any_yield_b, CC_NULL, 0);
     cc_task_t *runner = cc_runner_new(a, b);
     CHECK(a && b && runner);
-    cc_runner_set_join_any(runner, CC_TRUE);
+    cc_runner_set_join_any(runner, &g_any);
 
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_any && cur == runner);
     expect_trace("a");
-    cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
     CHECK(cc_task_ended(g_any.task) == CC_TRUE);
 
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("ab");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == runner);
-    expect_trace("abB");
-    cc_runner_get_any(runner, &g_any);
-    CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && g_any.last);
-
-    // the last completion does not end the runner, one more resume does
+    // the last completion writes the output slot and ends the runner directly
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("abB");
+    CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && g_any.last);
 }
 
 static void test_join_any_await_owner(void)
@@ -1124,7 +1117,7 @@ static void test_join_any_await_owner(void)
     cc_task_t *b = cc_tconv_new(any_yield_b, CC_NULL, 0);
     g_any_runner = cc_runner_new(a, b);
     CHECK(a && b && g_any_runner);
-    cc_runner_set_join_any(g_any_runner, CC_TRUE);
+    cc_runner_set_join_any(g_any_runner, &g_any);
 
     cc_task_t *owner = cc_tconv_new(any_owner, CC_NULL, 0);
     CHECK(owner);
@@ -1151,7 +1144,7 @@ static void test_join_any_await_external_wake(void)
     g_any_child  = cc_tconv_new(any_wait_c, CC_NULL, 0);
     g_any_runner = cc_runner_new(g_any_child);
     CHECK(g_any_child && g_any_runner);
-    cc_runner_set_join_any(g_any_runner, CC_TRUE);
+    cc_runner_set_join_any(g_any_runner, &g_any);
 
     cc_task_t *owner = cc_tconv_new(any_owner, CC_NULL, 0);
     CHECK(owner);
@@ -1178,7 +1171,7 @@ static void test_join_any_nested_external_wake(void)
     g_any_child = cc_tconv_new(any_wait_c, CC_NULL, 0);
     cc_task_t *inner = cc_runner_new(g_any_child);
     CHECK(g_any_child && inner);
-    cc_runner_set_join_any(inner, CC_TRUE);
+    cc_runner_set_join_any(inner, &g_any);
 
     cc_task_t *outer = cc_runner_new(inner); // inner becomes a READY member of outer
     CHECK(outer && inner->ext);
@@ -1214,34 +1207,26 @@ static void test_join_any_nested_join_all(void)
     cc_task_t *b = cc_tconv_init(mem_b, sizeof(mem_b), any_yield_b, CC_NULL, 0);
     cc_task_t *inner = cc_runner_init_n(mem_inner, cc_runner_size(2), 2, a, b);
     CHECK(a && b && inner);
-    cc_runner_set_join_any(inner, CC_TRUE);
+    cc_runner_set_join_any(inner, &g_any);
 
     cc_task_t *outer = cc_runner_init_n(mem_outer, cc_runner_size(1), 1, inner); // join-all
     CHECK(outer);
-    cc_runner_any_t initial;
-    cc_runner_get_any(outer, &initial);
 
     // Inner reports are driveable work, not completion reports from a join-all outer.
     cc_task_t *cur = outer;
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
     expect_trace("a");
-    cc_runner_get_any(outer, &g_any);
-    CHECK(g_any.task == initial.task && g_any.ret == initial.ret &&
-          g_any.seq == initial.seq && g_any.last == initial.last);
+    CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
 
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
     expect_trace("ab");
-    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
-    expect_trace("abB");
-    cc_runner_get_any(outer, &g_any);
-    CHECK(g_any.task == initial.task && g_any.ret == initial.ret &&
-          g_any.seq == initial.seq && g_any.last == initial.last);
-
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("abB");
+    CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && g_any.last);
     CHECK(cc_task_ended(outer) == CC_TRUE && cc_task_ended(inner) == CC_TRUE);
 }
 
-static void test_join_any_nested_bubble(void)
+static void test_join_any_nested_no_bubble(void)
 {
     static CC_ALIGN(16) cc_u8 mem_a[CC_TASK_SIZE(0)];
     static CC_ALIGN(16) cc_u8 mem_b[CC_TASK_SIZE(0)];
@@ -1249,69 +1234,60 @@ static void test_join_any_nested_bubble(void)
     static CC_ALIGN(16) cc_u8 mem_outer[512];
 
     reset_trace();
-    // retained tasks and runners stay dereferenceable after they end
     cc_task_t *a = cc_tconv_init(mem_a, sizeof(mem_a), any_end_a, CC_NULL, 0);
     cc_task_t *b = cc_tconv_init(mem_b, sizeof(mem_b), any_yield_b, CC_NULL, 0);
     cc_task_t *inner = cc_runner_init_n(mem_inner, cc_runner_size(2), 2, a, b);
-    CHECK(a && b && inner);
-    cc_runner_set_join_any(inner, CC_TRUE);
-
     cc_task_t *outer = cc_runner_init_n(mem_outer, cc_runner_size(1), 1, inner);
-    CHECK(outer);
-    cc_runner_set_join_any(outer, CC_TRUE);
+    CHECK(a && b && inner && outer);
 
-    // the outer runner drives the inner one, so a completion of a member inside the
-    // inner join-any runner is recorded in the outer runner's result slot as well
+    cc_runner_any_t inner_any = { 0 };
+    cc_runner_any_t outer_any = { 0 };
+    outer_any.seq = (cc_u16)-1;
+    cc_runner_set_join_any(inner, &inner_any);
+    cc_runner_set_join_any(outer, &outer_any);
+
+    // The inner completion is only work for the outer runner, not an outer result.
     cc_task_t *cur = outer;
-    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == outer);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
     expect_trace("a");
-    cc_runner_get_any(outer, &g_any);
-    CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
+    CHECK(inner_any.task == a && inner_any.ret == 0xA9 && inner_any.seq == 0 && !inner_any.last);
+    CHECK(outer_any.task == CC_NULL && outer_any.seq == (cc_u16)-1 && !outer_any.last);
 
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == outer);
     expect_trace("ab");
 
-    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == outer);
-    expect_trace("abB");
-    cc_runner_get_any(outer, &g_any);
-    CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && !g_any.last);
-
-    // the inner runner's own completion is reported by the outer join-any runner too
-    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == outer);
-    cc_runner_get_any(outer, &g_any);
-    CHECK(g_any.task == inner && g_any.seq == 2 && g_any.last);
-    CHECK(cc_task_ended(inner) == CC_TRUE && cc_task_ended(outer) == CC_FALSE);
-
+    // Once inner ends, the outer reports inner as one ordinary completed member.
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abB");
-    CHECK(cc_task_ended(outer) == CC_TRUE && cc_task_ended(inner) == CC_TRUE);
+    CHECK(inner_any.task == b && inner_any.ret == 0xB9 && inner_any.seq == 1 && inner_any.last);
+    CHECK(outer_any.task == inner && outer_any.ret == 0xB9 && outer_any.seq == 0 && outer_any.last);
+    CHECK(cc_task_ended(inner) && cc_task_ended(outer));
 }
 
-static void test_join_any_add_clears_last(void)
+static void test_join_any_add_between_results(void)
 {
     reset_trace();
     cc_task_t *a = cc_tconv_new(any_end_a, CC_NULL, 0);
-    cc_task_t *runner = cc_runner_new(a);
-    CHECK(a && runner);
-    cc_runner_set_join_any(runner, CC_TRUE);
+    cc_task_t *b = cc_tconv_new(any_yield_b, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_new(a, b);
+    CHECK(a && b && runner);
+    cc_runner_set_join_any(runner, &g_any);
 
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_any && cur == runner);
-    cc_runner_get_any(runner, &g_any);
-    CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && g_any.last);
-
-    // a new member re-arms the group: last stays clear until it ends as well
-    cc_task_t *added = cc_tconv_new(any_end_m, CC_NULL, 0);
-    CHECK(added && cc_runner_add(runner, added) == CC_TRUE);
-    cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
 
-    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == runner);
-    cc_runner_get_any(runner, &g_any);
-    CHECK(g_any.task == added && g_any.ret == 0xD9 && g_any.seq == 1 && g_any.last);
+    // The runner is still alive after a non-last result and accepts another member.
+    cc_task_t *added = cc_tconv_new(any_end_m, CC_NULL, 0);
+    CHECK(added && cc_runner_add(runner, added) == CC_TRUE);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
+    expect_trace("ab");
 
+    CHECK(cc_task_resume(&cur) == cc_tr_any && cur == runner);
+    CHECK(g_any.task == added && g_any.ret == 0xD9 && g_any.seq == 1 && !g_any.last);
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
-    expect_trace("am");
+    expect_trace("abmB");
+    CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 2 && g_any.last);
 }
 
 static void test_join_any_disable_restores_join_all(void)
@@ -1321,20 +1297,18 @@ static void test_join_any_disable_restores_join_all(void)
     cc_task_t *b = cc_tconv_new(any_yield_b, CC_NULL, 0);
     cc_task_t *runner = cc_runner_new(a, b);
     CHECK(a && b && runner);
-    cc_runner_set_join_any(runner, CC_TRUE);
+    cc_runner_set_join_any(runner, &g_any);
 
     cc_task_t *cur = runner;
     CHECK(cc_task_resume(&cur) == cc_tr_any && cur == runner);
     expect_trace("a");
 
     // join-all again: completions no longer produce cc_tr_any results
-    cc_runner_set_join_any(runner, CC_FALSE);
+    cc_runner_set_join_any(runner, CC_NULL);
     CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner);
     expect_trace("ab");
 
-    cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
-
     CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abB");
 }
@@ -1350,13 +1324,13 @@ static void test_schedule_limits_and_any(void)
     CHECK(runner != CC_NULL);
 
     cc_task_t *cur = runner;
-    CHECK(cc_runner_schedule(&cur, 1) == cc_tr_yield && cur == runner && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 1) == cc_tr_yield && cur == runner && !cc_task_current());
     expect_trace("a");
-    CHECK(cc_runner_schedule(&cur, 1) == cc_tr_yield && cur == runner && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 1) == cc_tr_yield && cur == runner && !cc_task_current());
     expect_trace("ab");
 
     // Two remaining resumes reach A then B; a non-yield result stops immediately.
-    CHECK(cc_runner_schedule(&cur, 2) == cc_tr_end && cur && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 2) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abAB");
     CHECK(cc_task_ret() == 0xB1);
 
@@ -1365,20 +1339,17 @@ static void test_schedule_limits_and_any(void)
     cc_task_t *b = cc_tconv_new(any_yield_b, CC_NULL, 0);
     runner = cc_runner_new(a, b);
     CHECK(a && b && runner);
-    cc_runner_set_join_any(runner, CC_TRUE);
+    cc_runner_set_join_any(runner, &g_any);
 
     cur = runner;
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_any && cur == runner && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_any && cur == runner && !cc_task_current());
     expect_trace("a");
-    cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == a && g_any.ret == 0xA9 && g_any.seq == 0 && !g_any.last);
 
-    // Unlimited scheduling crosses B's yield, then stops at its completion report.
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_any && cur == runner && !cc_task_current());
+    // Unlimited scheduling crosses B's yield, then ends directly on the last result.
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
     expect_trace("abB");
-    cc_runner_get_any(runner, &g_any);
     CHECK(g_any.task == b && g_any.ret == 0xB9 && g_any.seq == 1 && g_any.last);
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
 }
 
 static void test_schedule_wait(void)
@@ -1391,12 +1362,26 @@ static void test_schedule_wait(void)
 
     // The first member parks with another member ready; the second parks with none ready.
     cc_task_t *cur = runner;
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_wait && cur == runner && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_wait && cur == runner && !cc_task_current());
     expect_trace("ax");
 
     cc_runner_cancel(runner);
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
     expect_trace("ax");
+}
+
+static void test_schedule_plain_task(void)
+{
+    reset_trace();
+    cc_task_t *task = cc_tconv_new(yield_a, CC_NULL, 0);
+    CHECK(task != CC_NULL);
+
+    cc_task_t *cur = task;
+    CHECK(cc_task_schedule(&cur, 1) == cc_tr_yield && cur == task && !cc_task_current());
+    expect_trace("a");
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("aA");
+    CHECK(cc_task_ret() == 0xA1);
 }
 
 static cc_task_t *g_schedule_runner;
@@ -1407,7 +1392,7 @@ static cc_tr_e schedule_owner_body(cc_task_t *t, void *_, void *ctx)
     CC_UNUSED(ctx);
     CC_BEGIN(t);
     mark('o');
-    g_schedule_result = cc_runner_schedule(&g_schedule_runner, 1);
+    g_schedule_result = cc_task_schedule(&g_schedule_runner, 1);
     CHECK(g_schedule_result == cc_tr_yield);
     CHECK(cc_task_current() == t); // nested scheduling restores the outer running task
     CC_YIELD(t);
@@ -1432,7 +1417,7 @@ static void test_schedule_nested(void)
     expect_trace("oaO");
 
     cur = g_schedule_runner;
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur && !cc_task_current());
     expect_trace("oaOA");
 }
 
@@ -1471,9 +1456,10 @@ int main(void)
     test_join_any_await_external_wake();
     test_join_any_nested_external_wake();
     test_join_any_nested_join_all();
-    test_join_any_nested_bubble();
-    test_join_any_add_clears_last();
+    test_join_any_nested_no_bubble();
+    test_join_any_add_between_results();
     test_join_any_disable_restores_join_all();
+    test_schedule_plain_task();
     test_schedule_limits_and_any();
     test_schedule_wait();
     test_schedule_nested();

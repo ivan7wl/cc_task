@@ -28,7 +28,7 @@ typedef enum _cc_tr_e
 | `cc_tr_yield` | Voluntarily yielded; can be resumed. |
 | `cc_tr_wait` | Suspended; the caller decides when to resume. |
 | `cc_tr_trans` | Used internally during stackful transfers and normally invisible to external callers. |
-| `cc_tr_any` | A child completion is pending; read it with `cc_runner_get_any()`. |
+| `cc_tr_any` | A child completion has been written to the `cc_runner_any_t` provided to `cc_runner_set_join_any()`. |
 | `cc_tr_error` | Operation rejected and task left unchanged, such as invalid `exec` arguments. |
 
 ### `cc_task_t`
@@ -200,6 +200,14 @@ cc_tr_e cc_task_resume_nested(cc_task_t **t);
 ```
 
 Resumes `*t` from inside a running task body. The semantics are the same as `cc_task_resume()`; before returning, the current-task slot is restored to the outer task from before the call, so the outer `cc_task_resume()` can still obtain its own chain head.
+
+### `cc_task_schedule`
+
+```c
+cc_tr_e cc_task_schedule(cc_task_t **t, cc_size max_steps);
+```
+
+Repeatedly drives `*t` while the result is `cc_tr_yield`, stopping on a non-yield result (such as `cc_tr_wait`, `cc_tr_any`, or `cc_tr_end`) or when `max_steps` steps have been executed; `max_steps == 0` means unlimited. Calls `cc_task_resume_nested()` internally and updates `*t` in the same way as `cc_task_resume()`.
 
 ### `cc_task_abort`
 
@@ -877,7 +885,7 @@ Returns `CC_TRUE` if the 16-byte canary at the bottom of the coroutine stack has
 
 A runner is itself a `cc_task_t` and is driven with `cc_task_resume()`. Each resume of a runner runs the task at the head of the ready queue. After a task yields, it returns to the tail of the ready queue.
 
-After a task waits, `cc_runner_wake()` appends the task and any waiting ancestor runners to their ready tails without executing them immediately; the caller later drives the top-level runner with `cc_task_resume()` or `cc_runner_schedule()`. Use this notification-only path when an external scheduler drives the tasks.
+After a task waits, `cc_runner_wake()` appends the task and any waiting ancestor runners to their ready tails without executing them immediately; the caller later drives the top-level runner with `cc_task_resume()` or `cc_task_schedule()`. Use this notification-only path when an external scheduler drives the tasks.
 
 Alternatively, call `cc_task_resume(&member)` to wake and immediately resume a waiting task in the runner. Direct resume updates `*t` to the top-level runner.
 
@@ -885,48 +893,42 @@ A task that ends is removed from the group. If no ready tasks remain but waiting
 
 From another task, use `CC_AWAIT(t, runner)` to wait for the entire group, providing join-all semantics. Runners can be nested. Awaiting a runner only waits for the group; it does not aggregate the completion values of its child tasks.
 
-A runner has join-all semantics by default. Switch it to join-any with `cc_runner_set_join_any()`, and the runner reports each child completion individually instead of waiting for the whole group:
+A runner has join-all semantics by default. Switch it to join-any with `cc_runner_set_join_any(runner, &any)`, and the runner writes each child completion individually into `any` instead of waiting for the whole group:
 
 ```c
-cc_runner_set_join_any(runner, CC_TRUE);
+cc_runner_any_t any;
+cc_runner_set_join_any(runner, &any);
 
 for (;;)
 {
     cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_any || ret == cc_tr_end)
+    {
+        // use any.task, any.ret, any.seq, any.last
+    }
     if (ret == cc_tr_end)
     {
         break;
     }
-    if (ret == cc_tr_any)
-    {
-        cc_runner_any_t any;
-        cc_runner_get_any(runner, &any);
-    }
 }
 ```
 
-Driving the runner from another task looks like this:
+Driving the runner from another stackless task (`any` must survive suspension, e.g. as a captured variable or `ctx` field):
 
 ```c
-cc_runner_set_join_any(runner, CC_TRUE);
-for (;;)
+cc_runner_set_join_any(runner, &$(any));
+do
 {
-    CC_AWAIT(t, runner);      // returns when one child ends; the runner has not ended
-    cc_runner_any_t any;
-    cc_runner_get_any(runner, &any);
-    if (any.last)
-    {
-        CC_AWAIT(t, runner);  // last only means no live child; this await is still required to reach cc_tr_end
-        break;
-    }
-}
+    CC_AWAIT(t, runner); // non-last returns keep runner alive; last sets any.last == CC_TRUE and ends runner
+    // use any.task, any.ret, any.seq, any.last
+} while (!any.last);
 ```
 
 `cc_task_abort(runner)` immediately aborts every task in the runner tree and moves waiting tasks onto the ready queue; after the runner is resumed, those tasks are woken with abort, and when the runner ends it also propagates abort to its awaiting parent. To cancel the remaining tasks in the group without marking the runner itself aborted (for example, cancelling losers after the first result arrives in join-any mode), use `cc_runner_cancel()`. Tasks that were waiting on a future or another event must clean up themselves on paths such as `CC_CATCH`, for example with `cc_future_unlink()`.
 
 At creation, each task must not have ended and must not already belong to another runner. Tasks added to a runner must be distinct. Except for the current task, input tasks must also have no continuation. The current task can include itself in a new runner, but must then use `CC_TRANS(t, runner)` to transfer execution to it.
 
-In join-any mode, a child completion does not end the runner. The caller reads the completed task's information with `cc_runner_get_any()`; the completion sequence `seq` starts at `0` and increments per result. The task pointer in the result may already have been auto-freed; it serves only as an identity, and the caller decides whether it can be dereferenced. When runners are nested, an inner join-any runner bubbles its reports up only if the outer runner is also in join-any mode; an outer join-all runner converts an inner `cc_tr_any` into `cc_tr_yield` and keeps driving it.
+In join-any mode, each non-last child completion writes `*any` and returns `cc_tr_any` (or resumes the awaiting parent); the last child completion writes `*any` with `last == CC_TRUE` and ends the runner directly with `cc_tr_end`. The completion sequence `seq` starts at `0` and increments per result. The task pointer in the result may already have been auto-freed; it serves only as an identity, and the caller decides whether it can be dereferenced. When runners are nested, inner join-any reports do not bubble to an outer runner: the outer runner converts an inner `cc_tr_any` into `cc_tr_yield` and keeps driving it (so enabling join-any on a nested inner runner is not recommended), reporting the inner runner as a regular member when it ends.
 
 ### `cc_runner_any_t`
 
@@ -940,7 +942,7 @@ typedef struct _cc_runner_any_t
 } cc_runner_any_t;
 ```
 
-`last` becomes `CC_FALSE` again when a task is added with `cc_runner_add()`, so the group can be extended after the last result was reported. `last == CC_TRUE` only means that no live child remains; the runner has not ended yet, so one more resume (or `CC_AWAIT`) is needed to end the runner.
+When the last live child ends, `last` is set to `CC_TRUE` and the runner ends directly; no extra resume or `CC_AWAIT` is required.
 
 ### `cc_runner_cancel`
 
@@ -951,7 +953,7 @@ void cc_runner_cancel(cc_task_t *runner);
 Immediately aborts every task in the runner tree and moves waiting tasks onto the ready queue without setting `cc_tf_abort` on `runner` itself; it is a no-op if the runner has already ended. When the runner ends, abort does not propagate to its awaiting parent. In a join-any race, after taking the first result, switch back to join-all and cancel to wait for the remaining tasks to clean up:
 
 ```c
-cc_runner_set_join_any(runner, CC_FALSE);
+cc_runner_set_join_any(runner, CC_NULL);
 cc_runner_cancel(runner);
 CC_AWAIT(t, runner); // wait for remaining members to clean up without aborting t
 ```
@@ -964,29 +966,13 @@ void cc_runner_wake(cc_task_t *task, void *arg);
 
 Appends a waiting `task` and every waiting ancestor runner to their ready tails without resuming them immediately. The caller drives the top-level runner later. Unlike direct `cc_task_resume()`, this notification-only path neither runs the member immediately nor updates `*t`. It can be passed directly as the `cb` argument to `cc_future_resolve()` / `cc_future_abort()`.
 
-### `cc_runner_schedule`
-
-```c
-cc_tr_e cc_runner_schedule(cc_task_t **runner, cc_size max_steps);
-```
-
-Repeatedly drives `*runner` while the result is `cc_tr_yield`, stopping on a non-yield result (such as `cc_tr_wait`, `cc_tr_any`, or `cc_tr_end`) or when `max_steps` steps have been executed; `max_steps == 0` means unlimited. `*runner` is updated in the same way as with `cc_task_resume()`.
-
 ### `cc_runner_set_join_any`
 
 ```c
-void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable);
+void cc_runner_set_join_any(cc_task_t *runner, CC_OUT CC_NULLABLE cc_runner_any_t *any);
 ```
 
-Sets the join-any mode of a runner that has not ended. `enable == CC_FALSE` restores join-all semantics.
-
-### `cc_runner_get_any`
-
-```c
-void cc_runner_get_any(cc_task_t *runner, CC_OUT cc_runner_any_t *out);
-```
-
-Reads the latest join-any result into `out`. Call it after a `cc_tr_any` return or after `CC_AWAIT(t, runner)` comes back in join-any mode. If runners are nested, an inner task's result bubbles up to the outermost runner.
+Sets the join-any output slot of a runner that has not ended. Passing a non-`NULL` `any` enables join-any and writes each child completion into `*any` (the storage of `*any` must remain valid while join-any is enabled and the runner has not ended); passing `CC_NULL` restores join-all semantics.
 
 ### `cc_runner_size`
 

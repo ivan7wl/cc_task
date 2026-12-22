@@ -153,6 +153,25 @@ cc_tr_e cc_task_exec(cc_task_func blk)
 
 #endif // CC_CFG_TASK_BLOCK
 
+cc_tr_e cc_task_schedule(CC_INOUT cc_task_t **t, cc_size max_steps)
+{
+    cc_size steps = 0;
+
+    while (1)
+    {
+        cc_tr_e ret = cc_task_resume_nested(t);
+        if (ret != cc_tr_yield)
+        {
+            return ret;
+        }
+
+        if (max_steps != 0 && ++steps >= max_steps)
+        {
+            return cc_tr_yield;
+        }
+    }
+}
+
 void cc_task_abort(cc_task_t *t)
 {
     if (CC_UNLIKELY(t->lc == CC_LC_DONE)) // ended: cleanup already ran or must not run

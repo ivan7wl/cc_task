@@ -225,27 +225,27 @@ while (cc_task_resume(&runner) != cc_tr_end);
 
 runner 也是一个任务，可以用 `CC_AWAIT(t, runner)` 等待整组结束。任务组尚未结束时，可以用 `cc_runner_add()` 动态添加任务。runner 可以嵌套，即可以把 runner 加入到另一个 runner 中。
 
-runner 默认是 join-all 语义。调用 `cc_runner_set_join_any()` 切换成 join-any：只要有子任务结束，runner 就返回 `cc_tr_any`，调用方用 `cc_runner_get_any()` 取出该子任务的任务指针、结束值、完成序号以及是否已是最后一个。其余任务继续运行。
+runner 默认是 join-all 语义。调用 `cc_runner_set_join_any(runner, &any)` 切换成 join-any：每当有子任务结束，runner 都会把该子任务信息写入 `any`；非最后一个任务结束时返回 `cc_tr_any`，最后一个任务结束时写完 `any`（`any.last == CC_TRUE`）并直接返回 `cc_tr_end` 结束 runner。
 
 ```c
-cc_runner_set_join_any(runner, CC_TRUE);
+cc_runner_any_t any;
+cc_runner_set_join_any(runner, &any);
 
 for (;;)
 {
     cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_any || ret == cc_tr_end)
+    {
+        // use any.task, any.ret, any.seq, any.last
+    }
     if (ret == cc_tr_end)
     {
         break;
     }
-    if (ret == cc_tr_any)
-    {
-        cc_runner_any_t any;
-        cc_runner_get_any(runner, &any); // any.task, any.ret, any.seq, any.last
-    }
 }
 ```
 
-`cc_tr_any` 只表示有结果可取，不表示 runner 已经结束。**即使 `any.last` 为真（组内已无存活任务），runner 本身仍未结束**：`CC_AWAIT(t, runner)` 只是把这次完成当作一次正常返回交给 owner，owner 用 `cc_runner_get_any()` 取完结果后必须**再 await 一次**（手动驱动时再 `cc_task_resume()` 一次）让 runner 结束。
+在无栈协程里使用 `CC_AWAIT(t, runner)` 驱动 join-any 时，传给 `cc_runner_set_join_any()` 的 `cc_runner_any_t` 必须跨恢复点存活（例如捕获变量或 `ctx` 成员）；最后一个子任务结束写入 `any.last == CC_TRUE` 时 runner 已随之结束，无需再额外 await。
 
 ## 注意事项
 
@@ -404,9 +404,9 @@ cc_task 的有栈协程使用与无栈协程统一的 `cc_task_t` 任务抽象�
 
 resume 或 await runner，可以推动组内的任务轮流运转。runner 可以嵌套级联，即 runner 组内的任务可以是另一个 runner 任务组，形成一颗任务树。abort runner 会 abort 整棵树中的所有任务。
 
-当组内某个任务处于 wait 状态等待外部事件时，`cc_runner_wake()` 会把它追加到 runner 的就绪队尾，但不会立即执行；调用方随后再通过 `cc_task_resume()` 或 `cc_runner_schedule()` 驱动顶层 runner。需要立唤醒并运行 wait 的任务时，可直接对任务调用 `cc_task_resume()`。直接 resume 会把任务链头更新为顶层 runner。
+当组内某个任务处于 wait 状态等待外部事件时，`cc_runner_wake()` 会把它追加到 runner 的就绪队尾，但不会立即执行；调用方随后再通过 `cc_task_resume()` 或 `cc_task_schedule()` 驱动顶层 runner。需要立唤醒并运行 wait 的任务时，可直接对任务调用 `cc_task_resume()`。直接 resume 会把任务链头更新为顶层 runner。
 
-runner 默认是 join-all 模式，即组内所有的任务全部结束后，runner 才结束自身。也支持 join-any 模式，即组内任意一个任务结束后 runner 都会返回 `cc_tr_any`，调用者此时可以查询结束任务的信息；直到最后一个任务结束后，继续推动 runner 自身结束，返回 `cc_tr_end`。
+runner 默认是 join-all 模式，即组内所有的任务全部结束后，runner 才结束自身。也支持 join-any 模式，调用方传入 `cc_runner_any_t` 输出槽，组内每有任务结束就会写入结果：非最后一个任务返回 `cc_tr_any`，最后一个任务写完结果后直接结束 runner 并返回 `cc_tr_end`。
 
 ## cc_list 侵入式链表
 

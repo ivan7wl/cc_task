@@ -121,6 +121,10 @@ CC_INLINE cc_tr_e cc_task_resume_nested(CC_INOUT cc_task_t **t)
     return ret;
 }
 
+/** Advance *t repeatedly while it yields, up to max_steps (0 means unlimited).
+ *  Stops on a non-yield result or when max_steps is reached, updating *t like cc_task_resume(). */
+cc_tr_e cc_task_schedule(CC_INOUT cc_task_t **t, cc_size max_steps);
+
 /** Mark suspended t for abort; resume it to run cleanup. No-op if already ended. */
 void cc_task_abort(cc_task_t *t);
 

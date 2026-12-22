@@ -398,7 +398,7 @@ static void test_runner_waiters(void)
     CHECK(CC_CTX(a, waiter_ctx_t)->value == 0 && CC_CTX(b, waiter_ctx_t)->value == 0);
     CHECK(!cc_task_ended(a) && !cc_task_ended(b) && !cc_task_ended(runner));
 
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur == runner && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur == runner && !cc_task_current());
     CHECK(CC_CTX(a, waiter_ctx_t)->after == 1 && CC_CTX(b, waiter_ctx_t)->after == 1);
     CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x66 && CC_CTX(b, waiter_ctx_t)->value == 0x66);
     CHECK(cc_task_ended(a) && cc_task_ended(b) && cc_task_ended(runner));
@@ -427,7 +427,7 @@ static void test_nested_runner_wake(void)
     CHECK(CC_CTX(a, waiter_ctx_t)->waiter.value == 0x77);
 
     cc_runner_wake(a, CC_NULL); // already ready: idempotent, without duplicate queue insertion
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur == outer && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur == outer && !cc_task_current());
     CHECK(CC_CTX(a, waiter_ctx_t)->after == 1);
     CHECK(CC_CTX(a, waiter_ctx_t)->value == 0x77);
     CHECK(CC_CTX(a, waiter_ctx_t)->finals == 1);
@@ -454,7 +454,7 @@ static void test_runner_abort_wake(void)
     CHECK(CC_CTX(a, waiter_ctx_t)->waiter.task == CC_NULL);
 
     cc_runner_wake(a, CC_NULL); // abort delivery and ready wake are both idempotent here
-    CHECK(cc_runner_schedule(&cur, 0) == cc_tr_end && cur == runner && !cc_task_current());
+    CHECK(cc_task_schedule(&cur, 0) == cc_tr_end && cur == runner && !cc_task_current());
     CHECK(CC_CTX(a, waiter_ctx_t)->catches == 1 && CC_CTX(a, waiter_ctx_t)->finals == 1);
     CHECK(cc_task_ended(a) && cc_task_aborted(a) && cc_task_ended(runner));
 }

@@ -41,16 +41,16 @@ struct _run_node_t
 
 typedef struct _runner_ctx_t
 {
-    run_list_t      ready;
-    run_list_t      wait;
-    run_list_t      free;
-    cc_runner_any_t any;
-    cc_u16          alive;
-    cc_u16          capacity;
-    cc_bool         join_any;
-    cc_bool         cancelled;
-    cc_bool         running;
-    run_node_t      nodes[];
+    run_list_t       ready;
+    run_list_t       wait;
+    run_list_t       free;
+    cc_runner_any_t *any;
+    cc_u16           alive;
+    cc_u16           capacity;
+    cc_u16           seq;
+    cc_bool          cancelled;
+    cc_bool          running;
+    run_node_t       nodes[];
 } runner_ctx_t;
 
 CC_STATIC_ASSERT(CC_OFFSETOF(runner_ctx_t, nodes) <= 0xFFFFu, "cc_runner: ctx_size");
@@ -68,22 +68,13 @@ static CC_NORETURN void _runner_bug(const char *what)
     __builtin_unreachable();
 }
 
-void cc_runner_set_join_any(cc_task_t *runner, cc_bool enable)
+void cc_runner_set_join_any(cc_task_t *runner, CC_OUT CC_NULLABLE cc_runner_any_t *any)
 {
     if (CC_UNLIKELY(CHK && (!runner || cc_task_ended(runner))))
     {
         _runner_bug("cc_runner: set_join_any on ended runner");
     }
-    _runner_ctx(runner)->join_any = enable;
-}
-
-void cc_runner_get_any(cc_task_t *runner, CC_OUT cc_runner_any_t *out)
-{
-    if (CC_UNLIKELY(CHK && (!runner || !out || cc_task_ended(runner))))
-    {
-        _runner_bug("cc_runner: invalid get_any arguments");
-    }
-    *out = _runner_ctx(runner)->any;
+    _runner_ctx(runner)->any = any;
 }
 
 cc_size cc_runner_size(int n)
@@ -202,14 +193,10 @@ static cc_task_t *_runner_post_init(void *mem, int n, cc_u32 flags)
     cc_list_init(&ctx->wait, link);
     cc_list_init(&ctx->free, link);
 
-    ctx->any.task = CC_NULL;
-    ctx->any.ret  = 0;
-    ctx->any.seq  = (cc_u16)-1;
-    ctx->any.last = CC_FALSE;
-
+    ctx->any       = CC_NULL;
     ctx->alive     = (cc_u16)n;
     ctx->capacity  = (cc_u16)n;
-    ctx->join_any  = CC_FALSE;
+    ctx->seq       = (cc_u16)-1;
     ctx->cancelled = CC_FALSE;
     ctx->running   = CC_FALSE;
 
@@ -364,7 +351,6 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 
     _attach_node(runner, node, task, flags);
     ctx->alive++;
-    ctx->any.last = CC_FALSE;
     return CC_TRUE;
 }
 
@@ -452,25 +438,6 @@ void cc_runner_wake(cc_task_t *task, void *arg)
     }
 }
 
-cc_tr_e cc_runner_schedule(CC_INOUT cc_task_t **runner, cc_size max_steps)
-{
-    cc_size steps = 0;
-
-    while (1)
-    {
-        cc_tr_e ret = cc_task_resume_nested(runner);
-        if (ret != cc_tr_yield)
-        {
-            return ret;
-        }
-
-        if (max_steps != 0 && ++steps >= max_steps)
-        {
-            return cc_tr_yield;
-        }
-    }
-}
-
 static void _retire_node(run_node_t *node)
 {
     cc_task_t *runner = node->runner;
@@ -539,13 +506,13 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         ctx->alive--;
         _retire_node(node);
 
-        if (ctx->join_any)
+        if (ctx->any)
         {
-            ctx->any.seq++;
-            ctx->any.task = current;
-            ctx->any.ret  = cc_task_ret();
-            ctx->any.last = CC_UNLIKELY(ctx->alive == 0) ? CC_TRUE : CC_FALSE;
-            return cc_tr_any;
+            ctx->any->seq  = ++ctx->seq;
+            ctx->any->task = current;
+            ctx->any->ret  = cc_task_ret();
+            ctx->any->last = CC_UNLIKELY(ctx->alive == 0) ? CC_TRUE : CC_FALSE;
+            return (ctx->alive == 0) ? cc_tr_end : cc_tr_any;
         }
 
         if (ctx->alive == 0)
@@ -562,18 +529,7 @@ static cc_tr_e _update_runner(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         }
 
         _ready_push(runner, node); // an inner runner has not ended
-
-        if (!ctx->join_any)
-        {
-            return cc_tr_yield;
-        }
-
-        // bubble the member's completion up; last stays clear, the member is still alive
-        ctx->any.seq++;
-        ctx->any.task = _runner_ctx(current)->any.task;
-        ctx->any.ret  = _runner_ctx(current)->any.ret;
-        ctx->any.last = CC_FALSE;
-        return cc_tr_any;
+        return cc_tr_yield;
 
     case cc_tr_error:
         if (CC_UNLIKELY(CHK && current->ext))
@@ -621,7 +577,7 @@ static cc_tr_e _post_down(cc_task_t *runner, run_node_t *node, cc_tr_e ret)
         return cc_task_end(runner);
     }
 
-    if (ret == cc_tr_any && _runner_ctx(runner)->join_any)
+    if (ret == cc_tr_any && _runner_ctx(runner)->any)
     {
         return _wake_owner(runner);
     }
@@ -664,8 +620,16 @@ static cc_tr_e _runner_body(cc_task_t *runner, void *_, void *ctx_mem)
         _runner_bug("cc_runner: invalid runner body resume");
     }
 
-    if (CC_UNLIKELY(ctx->alive == 0)) // final resume after join-any's last complete
+    if (CC_UNLIKELY(ctx->alive == 0))
     {
+        if (ctx->any)
+        {
+            ctx->any->task = CC_NULL;
+            ctx->any->ret  = 0;
+            ctx->any->seq  = ctx->seq;
+            ctx->any->last = CC_TRUE;
+        }
+
         cc_task_t *up = cc_task_finish(runner);
         if (!up)
         {

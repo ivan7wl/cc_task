@@ -225,27 +225,27 @@ while (cc_task_resume(&runner) != cc_tr_end);
 
 A runner is also a task, so `CC_AWAIT(t, runner)` can wait for the entire group to finish. While the group is still active, `cc_runner_add()` can dynamically add tasks. Runners can be nested: a runner can be added to another runner.
 
-By default a runner has join-all semantics. Call `cc_runner_set_join_any()` to switch it to join-any: the runner then returns `cc_tr_any` as soon as one child task ends, and the caller reads that child's task pointer, end value, completion sequence and whether it was the last one with `cc_runner_get_any()`. The remaining tasks keep running.
+By default a runner has join-all semantics. Call `cc_runner_set_join_any(runner, &any)` to switch it to join-any: each time a child task ends, the runner writes that child's task pointer, end value, completion sequence, and whether it was the last one into `any`. Non-last completions return `cc_tr_any`; the last completion writes `any` with `any.last == CC_TRUE` and ends the runner directly with `cc_tr_end`.
 
 ```c
-cc_runner_set_join_any(runner, CC_TRUE);
+cc_runner_any_t any;
+cc_runner_set_join_any(runner, &any);
 
 for (;;)
 {
     cc_tr_e ret = cc_task_resume(&runner);
+    if (ret == cc_tr_any || ret == cc_tr_end)
+    {
+        // use any.task, any.ret, any.seq, any.last
+    }
     if (ret == cc_tr_end)
     {
         break;
     }
-    if (ret == cc_tr_any)
-    {
-        cc_runner_any_t any;
-        cc_runner_get_any(runner, &any); // any.task, any.ret, any.seq, any.last
-    }
 }
 ```
 
-`cc_tr_any` reports that a result is available; it does not mean the runner has ended. **Even when `any.last` is true (no live child remains), the runner itself has not ended**: `CC_AWAIT(t, runner)` only delivers that completion as a normal return, so after reading the result with `cc_runner_get_any()` the owner must **await again** (or call `cc_task_resume()` once more when driving the runner manually) to end the runner.
+When driving join-any with `CC_AWAIT(t, runner)` from a stackless coroutine, the `cc_runner_any_t` passed to `cc_runner_set_join_any()` must survive suspension (for example, as a captured variable or a `ctx` member); once `any.last == CC_TRUE`, the runner has already ended and no extra await is needed.
 
 ## Important Notes
 
@@ -404,9 +404,9 @@ For task concurrency, cc_task does not implement a scheduler. Instead, the runne
 
 Resuming or awaiting a runner drives the tasks in the group in turn. Runners can be nested — a group member can be another runner — forming a task tree, and aborting a runner aborts every task in the whole tree.
 
-When a task in the group is waiting for an external event, `cc_runner_wake()` appends it to the runner's ready tail without running it immediately; the caller later drives the top-level runner with `cc_task_resume()` or `cc_runner_schedule()`. To wake and run a waiting task immediately, call `cc_task_resume()` directly on it instead. Direct resume updates `*t` to the top-level runner.
+When a task in the group is waiting for an external event, `cc_runner_wake()` appends it to the runner's ready tail without running it immediately; the caller later drives the top-level runner with `cc_task_resume()` or `cc_task_schedule()`. To wake and run a waiting task immediately, call `cc_task_resume()` directly on it instead. Direct resume updates `*t` to the top-level runner.
 
-A runner is join-all by default: it ends only after every task in the group has ended. It also supports join-any mode, in which the runner returns `cc_tr_any` whenever a task in the group ends and the caller can query the finished task's information. After the last task has ended, keep driving the runner so that it ends itself and returns `cc_tr_end`.
+A runner is join-all by default: it ends only after every task in the group has ended. It also supports join-any mode: the caller provides a `cc_runner_any_t` output slot, and each child completion writes into it — returning `cc_tr_any` for non-last completions and ending directly with `cc_tr_end` on the last completion.
 
 ## The cc_list Intrusive Linked List
 
