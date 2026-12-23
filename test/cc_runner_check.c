@@ -557,6 +557,58 @@ static void test_add_reuses_inline_node(void)
     expect_trace("axbmc");
 }
 
+static void test_nested_add_wakes_wait(void)
+{
+    reset_trace();
+    cc_task_t *waiting = cc_tconv_new(wait_b, CC_NULL, 0);
+    cc_task_t *added   = cc_tconv_new(end_added, CC_NULL, 0);
+    cc_task_t *inner   = cc_runner_new(waiting);
+    cc_task_t *outer   = cc_runner_new(inner);
+    CHECK(waiting && added && inner && outer);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("x");
+
+#if CC_CFG_RUNTIME_CHK
+    CHECK(cc_runner_add(inner, inner) == CC_FALSE);
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("x"); // a failed add must not wake the parked inner runner
+#endif
+
+    CHECK(cc_runner_add(inner, added) == CC_TRUE);
+    expect_trace("x"); // adding only changes queue state; it does not run the task
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("xm"); // the added task ran; the original waiter is still pending
+
+    cur = waiting; // finish the remaining waiter and release the whole runner tree
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("xmy");
+}
+
+static void test_nested_add_wakes_ancestors(void)
+{
+    reset_trace();
+    cc_task_t *waiting = cc_tconv_new(wait_b, CC_NULL, 0);
+    cc_task_t *added   = cc_tconv_new(end_added, CC_NULL, 0);
+    cc_task_t *inner   = cc_runner_new(waiting);
+    cc_task_t *middle  = cc_runner_new(inner);
+    cc_task_t *outer   = cc_runner_new(middle);
+    CHECK(waiting && added && inner && middle && outer);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("x");
+
+    CHECK(cc_runner_add(inner, added) == CC_TRUE);
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("xm"); // one add promotes both inner and middle through outer
+
+    cur = waiting;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("xmy");
+}
+
 static cc_task_t *g_source;
 
 static cc_tr_e self_a(cc_task_t *t, void *_, void *ctx)
@@ -1490,6 +1542,8 @@ int main(void)
     test_nested_ready_direct_end_next();
     test_trans_detaches_source();
     test_add_reuses_inline_node();
+    test_nested_add_wakes_wait();
+    test_nested_add_wakes_ancestors();
     test_add_allocates_when_free_empty();
     test_self_inclusive_runner();
     test_init_and_invalid_creation();

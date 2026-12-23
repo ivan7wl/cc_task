@@ -386,6 +386,10 @@ cc_bool cc_runner_add(cc_task_t *runner, cc_task_t *task)
 
     _attach_node(runner, node, task, flags);
     ctx->alive++;
+    if (runner->ext)
+    {
+        cc_runner_wake(runner, CC_NULL);
+    }
     return CC_TRUE;
 }
 
