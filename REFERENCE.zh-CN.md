@@ -58,6 +58,26 @@ typedef struct _cc_task_t
 | `ext` | 通用扩展上下文；没有库扩展占用时为 NULL |
 | `ctx` | 柔性数组，实际大小为 `ctx_size`。是捕获变量或传统任务的上下文。传统任务中可以用 `CC_CTX(t, type)` 访问 |
 
+### 任务存储与上下文对齐
+
+任务对象的基址必须同时满足 `cc_task_t` 和尾随 `ctx` 中数据的最高对齐要求。该要求适用于闭包任务和传统函数任务，包括调用方提供存储的 `*_init()` 接口，以及覆写 `CC_PORT_MALLOC()` 后的 `*_new()` 接口。
+
+无栈任务的默认布局中，`ctx` 紧跟任务头：LP64 的任务头为 32 字节（8字节对齐），`ctx` 默认为 8 字节对齐；ILP32 的任务头为 20 字节（4字节对齐），`ctx` 默认为 4 字节对齐。
+
+闭包任务的捕获区 `ctx` 由编译器排布并由库原样复制，因此任务基址必须满足所有捕获变量的最高对齐要求；比如 LP64 下捕获要求 16 字节对齐的类型时，任务基址也必须按 16 字节对齐；ILP32 下 `cc_u64`、`double` 等类型可能按目标 ABI 要求 8 字节对齐，此时任务基址同样必须满足该要求，并且由于 ILP32 的任务头是 20 字节，编译器会在 `ctx` 中插入 padding，以保证捕获的变量满足对齐要求。
+
+传统函数任务的调用方还必须保证 `ctx` 中各字段相对任务基址的偏移满足字段自身的对齐要求。若字段需要高于默认值的 alignment，需要显式排布字段、插入 padding，并提供足够对齐的任务基址。`CC_CTX()` 不会替调用方完成这些调整。
+
+以 ILP32 中需要 8 字节对齐的 `stamp` 为例：任务基址必须按 8 字节对齐；任务头为 20 字节，所以还需要在 `stamp` 前插入 4 字节 `pad`。结构体使用 packed 属性，避免编译器再按自然对齐插入不同的 padding：
+
+```c
+typedef struct __attribute__((packed))
+{
+    cc_u32 pad;     // 任务偏移 20
+    cc_u64 stamp;   // 任务偏移 24
+} ctx_t;
+```
+
 ### `cc_lc_t`
 
 无栈任务的恢复点类型。和 *protothread* 一样，用 `switch` / `case` 实现局部续延 (lc: local continuation)：`CC_LC_RESUME()` 通过 switch 跳转到 lc 标识的 case 处。
@@ -614,22 +634,6 @@ cc_tr_e cc_tconv_exec(cc_tconv_func func, const void *ctx, cc_size ctx_size);
 `ctx_size == 0` 时保留现有 `ctx`。非 0 时按上面的规则复制或清零，但不能大于当前任务现有的 `ctx` 容量。`ctx` 可以与当前任务的 `ctx` 重叠。替换会重置恢复点、清掉 abort 标记。`cc_tf_retain` 和后继链接保持不变，`ctx` 容量不缩小。
 
 当前任务是有栈任务，或 `ctx_size` 大于现有容量时，返回 `cc_tr_error`，并且不修改当前任务。
-
-### 上下文对齐
-
-`ctx` 的对齐是 LP64 下 8 字节，ILP32 下 4 字节。`CC_CTX()` 按这个对齐访问上下文。
-
-如果 `ctx` 里要放对齐要求更大的字段，调用者需要手动保证：手动排布字段并插入 padding，并给结构体加上 packed 属性，避免编译器按自然对齐重排或填充。任务对象本身的基址也要满足这些字段的对齐要求。
-
-以 ILP32 为例：任务头是 20 字节，`ctx` 紧随任务头排列，从偏移 20 开始。`stamp` 前需要插入 4 字节 `pad`，同时结构体必须为 packed 属性，才能保证 `stamp` 的对齐。
-
-```c
-typedef struct __attribute__((packed))
-{
-    cc_u32 pad;     // 任务偏移 20
-    cc_u64 stamp;   // 任务偏移 24
-} ctx_t;
-```
 
 ## 有栈任务
 

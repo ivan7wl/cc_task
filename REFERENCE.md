@@ -58,6 +58,26 @@ typedef struct _cc_task_t
 | `ext` | Generic extension context; NULL unless a library extension owns it. |
 | `ctx` | Flexible array of `ctx_size` bytes holding captures or conventional-task context. Use `CC_CTX(t, type)` for conventional tasks. |
 
+### Task Storage and Context Alignment
+
+The base address of the task object must satisfy both the alignment of `cc_task_t` and the strictest alignment of the data in its trailing `ctx`. This applies to closure and conventional-function tasks, including caller-provided storage for `*_init()` and storage returned by an overridden `CC_PORT_MALLOC()` for `*_new()`.
+
+For stackless tasks, `ctx` immediately follows the task header in the default layout: on LP64, the header is 32 bytes (8-byte aligned), giving `ctx` a default alignment of 8 bytes; on ILP32, the header is 20 bytes (4-byte aligned), giving `ctx` a default alignment of 4 bytes.
+
+A closure task's capture area `ctx` is laid out by the compiler and copied verbatim by the library, so the task base address must satisfy the strictest alignment of all captured variables. For example, capturing a type requiring 16-byte alignment on LP64 also requires a 16-byte-aligned task base. On ILP32, types such as `cc_u64` and `double` may require 8-byte alignment under the target ABI; the task base must satisfy that requirement as well, and because the ILP32 task header is 20 bytes, the compiler inserts padding in `ctx` to ensure that the captured variables are correctly aligned.
+
+For conventional-function tasks, the caller must also ensure that each context field's offset from the task base satisfies that field's alignment. Fields requiring stricter-than-default alignment need explicit layout, padding, and a sufficiently aligned task base. `CC_CTX()` does not perform these adjustments.
+
+For example, when `stamp` requires 8-byte alignment on ILP32, the task base must be 8-byte aligned. Since the header is 20 bytes, a 4-byte `pad` is also needed before `stamp`. The packed attribute prevents the compiler from inserting different natural-alignment padding:
+
+```c
+typedef struct __attribute__((packed))
+{
+    cc_u32 pad;     // task offset 20
+    cc_u64 stamp;   // task offset 24
+} ctx_t;
+```
+
 ### `cc_lc_t`
 
 The resume-point type for stackless tasks. Like *protothreads*, it implements local continuations (lc) with `switch` / `case`: `CC_LC_RESUME()` jumps through a switch to the case identified by lc.
@@ -614,22 +634,6 @@ Replaces the current stackless task's function and runs it immediately, returnin
 `ctx_size == 0` preserves the existing ctx. A nonzero size copies or zero-fills as described above but must not exceed the current task's ctx capacity. `ctx` may overlap the current task's ctx. Replacement resets the resume point and clears the abort flag. `cc_tf_retain` and continuation links are preserved, and ctx capacity does not shrink.
 
 Returns `cc_tr_error` without modifying the current task if it is stackful or `ctx_size` exceeds its current capacity.
-
-### Context Alignment
-
-`ctx` is 8-byte aligned on LP64 and 4-byte aligned on ILP32. `CC_CTX()` accesses the context at that alignment.
-
-If `ctx` must hold fields with a stricter alignment requirement, the caller must guarantee that alignment by hand: arrange the fields manually, insert padding, and mark the struct with the packed attribute so the compiler does not reorder or pad it to natural alignment. The task object's base address must also satisfy the alignment of those fields.
-
-Using ILP32 as the example: the task header is 20 bytes, and `ctx` is laid out immediately after the header, starting at offset 20. A 4-byte `pad` must be inserted before `stamp`, and the struct must be packed, to keep `stamp` aligned.
-
-```c
-typedef struct __attribute__((packed))
-{
-    cc_u32 pad;     // task offset 20
-    cc_u64 stamp;   // task offset 24
-} ctx_t;
-```
 
 ## Stackful Tasks
 
