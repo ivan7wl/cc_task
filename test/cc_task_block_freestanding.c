@@ -21,6 +21,28 @@ CC_NOINLINE void *memset(void *dst, int c, cc_size n)
     return dst;
 }
 
+CC_NOINLINE void *memmove(void *dst, const void *src, cc_size n)
+{
+    cc_u8 *d = (cc_u8 *)dst;
+    const cc_u8 *s = (const cc_u8 *)src;
+    if (d < s)
+    {
+        for (cc_size i = 0; i < n; ++i)
+        {
+            d[i] = s[i];
+        }
+    }
+    else
+    {
+        while (n != 0)
+        {
+            --n;
+            d[n] = s[n];
+        }
+    }
+    return dst;
+}
+
 // Freestanding Blocks check: static storage, no libc and no thread-local runtime.
 static CC_NORETURN void process_exit(int code)
 {
