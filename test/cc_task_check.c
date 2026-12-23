@@ -766,6 +766,95 @@ static void test_abort_retained(void)
 }
 
 //--------------------------------------------------------------------------------------------------------
+// repeated abort must not restart asynchronous cleanup
+
+static int s_cleanup_catches;
+static int s_cleanup_finally;
+static int s_cleanup_steps;
+static int s_cleanup_child;
+static cc_task_t *g_cleanup_child;
+
+static void test_abort_cleanup_yield(void)
+{
+    s_cleanup_catches = s_cleanup_finally = s_cleanup_steps = 0;
+    cc_task_t *t = cc_task_new(CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        CC_THROW_ON(t, 1);
+        CC_CATCH(t):
+        s_cleanup_catches++;
+        CC_FINALLY(t):
+        s_cleanup_finally++;
+        CC_YIELD(t);
+        s_cleanup_steps++;
+        CC_END(t);
+    });
+    CHECK(t != NULL);
+    if (!t)
+    {
+        return;
+    }
+
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    CHECK(s_cleanup_catches == 1 && s_cleanup_finally == 1 && s_cleanup_steps == 0);
+
+    cc_task_abort(t);
+    CHECK(cc_task_resume(&t) == cc_tr_end && t && !cc_task_current());
+    CHECK(s_cleanup_catches == 1 && s_cleanup_finally == 1 && s_cleanup_steps == 1);
+}
+
+static void test_abort_cleanup_await(void)
+{
+    static CC_ALIGN(16) cc_u8 child_mem[CC_TASK_SIZE(0)];
+    s_cleanup_catches = s_cleanup_finally = s_cleanup_steps = s_cleanup_child = 0;
+
+    g_cleanup_child = cc_task_init(child_mem, sizeof(child_mem), CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        CC_WAIT(t);
+        CC_CATCH(t):
+        s_cleanup_child++;
+        CC_END(t);
+    });
+    cc_task_t *parent = cc_task_new(CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        CC_YIELD(t);
+        CC_CATCH(t):
+        s_cleanup_catches++;
+        CC_FINALLY(t):
+        s_cleanup_finally++;
+        CC_AWAIT(t, g_cleanup_child);
+        s_cleanup_steps++;
+        CC_YIELD(t);
+        s_cleanup_steps++;
+        CC_END(t);
+    });
+    CHECK(g_cleanup_child && parent);
+    if (!g_cleanup_child || !parent)
+    {
+        return;
+    }
+
+    cc_task_t *cur = parent;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == parent);
+    cc_task_abort(parent);
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == g_cleanup_child);
+    CHECK(s_cleanup_catches == 1 && s_cleanup_finally == 1 && s_cleanup_steps == 0);
+
+    // The child's abort propagates to a parent that is already cleaning up.
+    cc_task_abort(g_cleanup_child);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == parent);
+    CHECK(s_cleanup_catches == 1 && s_cleanup_finally == 1 && s_cleanup_steps == 1);
+    CHECK(s_cleanup_child == 1 && cc_task_ended(g_cleanup_child));
+
+    cc_task_abort(parent);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(s_cleanup_catches == 1 && s_cleanup_finally == 1 && s_cleanup_steps == 2);
+    CHECK(s_cleanup_child == 1);
+}
+
+//--------------------------------------------------------------------------------------------------------
 // task in caller provided storage
 
 static CC_ALIGN(16) cc_u8 s_mem[64];
@@ -852,6 +941,8 @@ int main(void)
     test_abort_await();
     test_clear_abort();
     test_abort_retained();
+    test_abort_cleanup_yield();
+    test_abort_cleanup_await();
     test_exit();
     test_resume();
     test_until();

@@ -174,7 +174,7 @@ cc_tr_e cc_task_schedule(CC_INOUT cc_task_t **t, cc_size max_steps)
 
 void cc_task_abort(cc_task_t *t)
 {
-    if (CC_UNLIKELY(t->lc == CC_LC_DONE)) // ended: cleanup already ran or must not run
+    if (CC_UNLIKELY(t->lc == CC_LC_DONE || (t->flags & cc_tf_abort))) // ended or already aborting
     {
         return;
     }
