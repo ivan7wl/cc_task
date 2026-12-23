@@ -1037,6 +1037,135 @@ static void test_stackful_abort(void)
 }
 #endif // CC_CFG_TASK_STACKFUL
 
+//--------------------------------------------------------------------------------------------------------
+// exec replaces a running member without losing its runner ownership
+
+static int s_exec_runs;
+
+static cc_tr_e exec_conv_replacement(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    s_exec_runs++;
+    CC_YIELD(t);
+    s_exec_runs++;
+    CC_END(t);
+}
+
+static cc_tr_e exec_conv_original(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    return cc_tconv_exec(exec_conv_replacement, CC_NULL, 0);
+    CC_END(t);
+}
+
+#if CC_CFG_TASK_STACKFUL
+static cc_tr_e exec_tstack_conv_replacement(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    s_exec_runs++;
+    if (!cc_tstack_yield())
+    {
+        return cc_tr_end;
+    }
+    s_exec_runs++;
+    return cc_tr_end;
+}
+
+static cc_tr_e exec_tstack_conv_original(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    return cc_tstack_conv_exec(exec_tstack_conv_replacement, CC_NULL, 0);
+}
+#endif
+
+static void check_exec_member(cc_task_t *task, cc_bool nested, cc_tr_e first)
+{
+    static CC_ALIGN(16) cc_u8 inner_mem[512];
+    static CC_ALIGN(16) cc_u8 outer_mem[512];
+
+    CHECK(task != CC_NULL);
+    if (!task)
+    {
+        return;
+    }
+    s_exec_runs = 0;
+    cc_task_t *inner = cc_runner_init_n(inner_mem, sizeof(inner_mem), 1, task);
+    cc_task_t *runner = inner;
+    if (nested)
+    {
+        runner = cc_runner_init_n(outer_mem, sizeof(outer_mem), 1, inner);
+    }
+    CHECK(inner && runner);
+    if (!inner || !runner)
+    {
+        return;
+    }
+
+    cc_task_t *cur = runner;
+    CHECK(cc_task_resume(&cur) == first && cur == runner && !cc_task_current());
+    CHECK(s_exec_runs == 1);
+
+    if (first == cc_tr_wait)
+    {
+        cur = task;
+    }
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == runner && !cc_task_current());
+    CHECK(s_exec_runs == 2);
+    CHECK(cc_task_ended(inner) && cc_task_ended(runner));
+}
+
+static void test_exec_members(void)
+{
+    cc_task_t *task = cc_tconv_new(exec_conv_original, CC_NULL, 0);
+    check_exec_member(task, CC_FALSE, cc_tr_yield);
+
+#if CC_CFG_TASK_BLOCK
+    static CC_ALIGN(16) cc_u8 mem[4096];
+    task = cc_task_init(mem, sizeof(mem), CC_TASK(t)
+    {
+        CC_BEGIN(t);
+        return cc_task_exec(CC_TASK(t)
+        {
+            CC_BEGIN(t);
+            s_exec_runs++;
+            CC_WAIT(t);
+            s_exec_runs++;
+            CC_END(t);
+        });
+        CC_END(t);
+    });
+    check_exec_member(task, CC_TRUE, cc_tr_wait);
+    CHECK(task && cc_task_ended(task));
+#endif
+
+#if CC_CFG_TASK_STACKFUL
+    task = cc_tstack_conv_new(exec_tstack_conv_original, CC_NULL, 0, 4096);
+    check_exec_member(task, CC_TRUE, cc_tr_yield);
+
+#if CC_CFG_TASK_BLOCK
+    task = cc_tstack_init(mem, sizeof(mem), CC_TASK(t)
+    {
+        CC_UNUSED(t, _);
+        return cc_tstack_exec(CC_TASK(t)
+        {
+            CC_UNUSED(t, _);
+            s_exec_runs++;
+            if (!cc_tstack_wait())
+            {
+                return cc_tr_end;
+            }
+            s_exec_runs++;
+            return cc_tr_end;
+        });
+    });
+    check_exec_member(task, CC_FALSE, cc_tr_wait);
+    CHECK(task && cc_task_ended(task));
+#endif
+#endif
+}
+
 static cc_task_t *g_add_early;
 
 static cc_tr_e early_a(cc_task_t *t, void *_, void *ctx)
@@ -1555,6 +1684,7 @@ int main(void)
     test_cancel_running_wait();
     test_cancel_recovery();
     test_cancel_nested();
+    test_exec_members();
     test_join_any_direct_resume();
     test_join_any_await_owner();
     test_join_any_cancel_owner();

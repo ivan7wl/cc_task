@@ -481,6 +481,88 @@ static void test_runner_abort_wake(void)
     CHECK(cc_task_ended(a) && cc_task_aborted(a) && cc_task_ended(runner));
 }
 
+static cc_task_t *s_reentry_runner;
+static cc_waiter_t s_reentry_waiter;
+static cc_runner_any_t s_reentry_any;
+static int s_reentry_parent_runs;
+static int s_reentry_parent_during_resolve;
+static int s_reentry_b_runs;
+static int s_reentry_a_after_yield;
+static int s_reentry_a_cleanup;
+
+static cc_tr_e reentry_resolver(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    CHECK(cc_future_resolve(&s_future, 1, cc_future_wake, CC_NULL) == CC_TRUE);
+    s_reentry_parent_during_resolve = s_reentry_parent_runs;
+    CC_YIELD(t);
+    s_reentry_a_after_yield++;
+    CC_CATCH(t):
+    s_reentry_a_cleanup++;
+    CC_END(t);
+}
+
+static cc_tr_e reentry_waiter(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    CC_FUTURE_AWAIT(t, &s_future, &s_reentry_waiter);
+    s_reentry_b_runs++;
+    CC_END(t, 0xB);
+}
+
+static cc_tr_e reentry_parent(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(ctx);
+    CC_BEGIN(t);
+    CC_AWAIT(t, s_reentry_runner);
+    s_reentry_parent_runs++;
+    cc_task_abort(s_reentry_runner);
+    CC_AWAIT(t, s_reentry_runner);
+    CC_END(t);
+}
+
+static void test_sibling_resolve_no_reentry(void)
+{
+    static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(0)];
+    static CC_ALIGN(16) cc_u8 bm[CC_TASK_SIZE(0)];
+    static CC_ALIGN(16) cc_u8 rm[512];
+    static CC_ALIGN(16) cc_u8 pm[CC_TASK_SIZE(0)];
+
+    s_future = (cc_future_t){ 0 };
+    s_reentry_waiter = (cc_waiter_t){ 0 };
+    s_reentry_any = (cc_runner_any_t){ 0 };
+    s_reentry_parent_runs = 0;
+    s_reentry_parent_during_resolve = 0;
+    s_reentry_b_runs = 0;
+    s_reentry_a_after_yield = 0;
+    s_reentry_a_cleanup = 0;
+
+    cc_task_t *a = cc_tconv_init(am, sizeof(am), reentry_resolver, CC_NULL, 0);
+    cc_task_t *b = cc_tconv_init(bm, sizeof(bm), reentry_waiter, CC_NULL, 0);
+    s_reentry_runner = cc_runner_init_n(rm, sizeof(rm), 2, b, a);
+    cc_task_t *parent = cc_tconv_init(pm, sizeof(pm), reentry_parent, CC_NULL, 0);
+    CHECK(a && b && s_reentry_runner && parent);
+    if (!a || !b || !s_reentry_runner || !parent)
+    {
+        return;
+    }
+    cc_runner_set_join_any(s_reentry_runner, &s_reentry_any);
+
+    cc_task_t *cur = parent;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == s_reentry_runner);
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == s_reentry_runner);
+    CHECK(s_reentry_parent_runs == 0 && s_reentry_b_runs == 0);
+
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(s_reentry_parent_runs == 1);
+    CHECK(s_reentry_parent_during_resolve == 0);
+    CHECK(s_reentry_b_runs == 1);
+    CHECK(s_reentry_a_after_yield == 0);
+    CHECK(s_reentry_a_cleanup == 1);
+}
+
 static void test_reset_reuse(void)
 {
     static CC_ALIGN(16) cc_u8 am[CC_TASK_SIZE(sizeof(waiter_ctx_t))];
@@ -729,6 +811,7 @@ int main(void)
     test_runner_waiters();
     test_nested_runner_wake();
     test_runner_abort_wake();
+    test_sibling_resolve_no_reentry();
     test_reset_reuse();
 #if CC_CFG_TASK_STACKFUL
     test_tstack_await_task();
