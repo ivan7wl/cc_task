@@ -429,7 +429,7 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     cc_task_t   *t    = cc_task_current(); // read before the slot points at next
     cc_tstack_t *from = _cc_tstack_of(t);
 
-    if (!cc_tstack_is_stackful(next))
+    if (!cc_tstack_is_stackful(next) || (CC_CFG_RUNNER && next->ext))
     {
         return _cc_tstack_trans_owner(t, from, next);
     }

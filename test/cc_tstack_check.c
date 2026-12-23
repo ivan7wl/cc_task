@@ -678,6 +678,192 @@ static void test_size_limits(void)
 #endif
 }
 
+//--------------------------------------------------------------------------------------------------------
+// runner-managed targets must enter through the runner hook, preserving queue ownership
+
+static cc_task_t *s_trans_target;
+static int s_trans_source_step;
+static int s_trans_target_step;
+
+static cc_tr_e runner_trans_source(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    s_trans_source_step++;
+    cc_tstack_eh(cc_tstack_trans(s_trans_target), eh);
+    s_trans_source_step++;
+    return cc_tr_end;
+
+eh:
+    s_trans_source_step = -1;
+    return cc_tr_end;
+}
+
+static cc_task_t *runner_trans_source_new(void)
+{
+    s_trans_source_step = 0;
+    s_trans_target_step = 0;
+    return cc_tstack_conv_new(runner_trans_source, CC_NULL, 0, 4096);
+}
+
+static cc_tr_e runner_trans_end(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    s_trans_target_step++;
+    return cc_tr_end;
+}
+
+static cc_tr_e runner_trans_yield(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    s_trans_target_step++;
+    if (!cc_tstack_yield())
+    {
+        s_trans_target_step = -1;
+        return cc_tr_end;
+    }
+    s_trans_target_step++;
+    return cc_tr_end;
+}
+
+static void test_trans_runner_auto_free_end(void)
+{
+    static CC_ALIGN(16) cc_u8 runner_mem[512];
+    cc_task_t *target = cc_tstack_conv_new(runner_trans_end, CC_NULL, 0, 4096);
+    cc_task_t *runner = cc_runner_init_n(runner_mem, sizeof(runner_mem), 1, target);
+    s_trans_target = target;
+    cc_task_t *source = runner_trans_source_new();
+    CHECK(target && runner && source);
+    if (!target || !runner || !source)
+    {
+        return;
+    }
+    CHECK(target->ext != CC_NULL);
+
+    cc_task_t *cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == runner && !cc_task_current());
+    CHECK(s_trans_source_step == 1 && s_trans_target_step == 1);
+    CHECK(cc_task_ended(runner));
+
+    // The old direct switch freed target but left its ready node in runner.
+    // Drive that stale node so this regression is also visible under ASan.
+    if (!cc_task_ended(runner))
+    {
+        cur = runner;
+        CHECK(cc_task_resume(&cur) == cc_tr_end);
+    }
+
+    cur = source; // transfer parked source independently of the target chain
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(s_trans_source_step == 2);
+}
+
+static void test_trans_runner_retained_yield(void)
+{
+    static CC_ALIGN(16) cc_u8 target_mem[4096];
+    static CC_ALIGN(16) cc_u8 runner_mem[512];
+    cc_task_t *target = cc_tstack_conv_init(target_mem, sizeof(target_mem), runner_trans_yield, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_init_n(runner_mem, sizeof(runner_mem), 1, target);
+    s_trans_target = target;
+    cc_task_t *source = runner_trans_source_new();
+    CHECK(target && runner && source);
+    if (!target || !runner || !source)
+    {
+        return;
+    }
+    CHECK(target->ext != CC_NULL);
+
+    cc_task_t *cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield && cur == runner && !cc_task_current());
+    CHECK(s_trans_source_step == 1 && s_trans_target_step == 1);
+    CHECK(target->ext != CC_NULL && !cc_task_ended(target) && !cc_task_ended(runner));
+
+    cur = runner;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == runner && !cc_task_current());
+    CHECK(s_trans_source_step == 1 && s_trans_target_step == 2);
+    CHECK(cc_task_ended(target) && cc_task_ended(runner) && !target->ext);
+
+    cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(s_trans_source_step == 2);
+}
+
+static cc_tr_e runner_trans_wait(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    s_trans_target_step++;
+    if (!cc_tstack_wait())
+    {
+        s_trans_target_step = -1;
+        return cc_tr_end;
+    }
+    s_trans_target_step++;
+    return cc_tr_end;
+}
+
+static void test_trans_runner_wait(void)
+{
+    static CC_ALIGN(16) cc_u8 target_mem[4096];
+    static CC_ALIGN(16) cc_u8 runner_mem[512];
+    cc_task_t *target = cc_tstack_conv_init(target_mem, sizeof(target_mem), runner_trans_wait, CC_NULL, 0);
+    cc_task_t *runner = cc_runner_init_n(runner_mem, sizeof(runner_mem), 1, target);
+    s_trans_target = target;
+    cc_task_t *source = runner_trans_source_new();
+    CHECK(target && runner && source);
+    if (!target || !runner || !source)
+    {
+        return;
+    }
+
+    cc_task_t *cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == runner && !cc_task_current());
+    CHECK(s_trans_source_step == 1 && s_trans_target_step == 1);
+    CHECK(target->ext != CC_NULL && !cc_task_ended(target) && !cc_task_ended(runner));
+
+    cur = target; // external wake must pass through the hook into runner
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == runner && !cc_task_current());
+    CHECK(s_trans_source_step == 1 && s_trans_target_step == 2);
+    CHECK(cc_task_ended(target) && cc_task_ended(runner) && !target->ext);
+
+    cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(s_trans_source_step == 2);
+}
+
+static void test_trans_runner_nested(void)
+{
+    static CC_ALIGN(16) cc_u8 inner_mem[512];
+    static CC_ALIGN(16) cc_u8 middle_mem[512];
+    static CC_ALIGN(16) cc_u8 outer_mem[512];
+    cc_task_t *target = cc_tstack_conv_new(runner_trans_end, CC_NULL, 0, 4096);
+    cc_task_t *inner = cc_runner_init_n(inner_mem, sizeof(inner_mem), 1, target);
+    cc_task_t *middle = cc_runner_init_n(middle_mem, sizeof(middle_mem), 1, inner);
+    cc_task_t *outer = cc_runner_init_n(outer_mem, sizeof(outer_mem), 1, middle);
+    s_trans_target = target;
+    cc_task_t *source = runner_trans_source_new();
+    CHECK(target && inner && middle && outer && source);
+    if (!target || !inner || !middle || !outer || !source)
+    {
+        return;
+    }
+    CHECK(target->ext && inner->ext && middle->ext && !outer->ext);
+
+    cc_task_t *cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur == outer && !cc_task_current());
+    CHECK(s_trans_source_step == 1 && s_trans_target_step == 1);
+    CHECK(cc_task_ended(inner) && cc_task_ended(middle) && cc_task_ended(outer));
+
+    // Before the fix, outer still contained the auto-freed target through its descendants.
+    if (!cc_task_ended(outer))
+    {
+        cur = outer;
+        CHECK(cc_task_resume(&cur) == cc_tr_end);
+    }
+
+    cur = source;
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    CHECK(s_trans_source_step == 2);
+}
+
 static void test_trans_chain(void)
 {
     cc_task_t *a;
@@ -1101,6 +1287,10 @@ int main(void)
     test_abort_inside();
     test_self_abort_parent();
     test_exit();
+    test_trans_runner_auto_free_end();
+    test_trans_runner_retained_yield();
+    test_trans_runner_wait();
+    test_trans_runner_nested();
     test_trans();
     test_trans_abort();
     test_trans_abort_before_start();
