@@ -529,6 +529,8 @@ CC_FUTURE_AWAIT(t, future, waiter, var);
 
 A stackless task waits for `future`. `waiter` is a `cc_waiter_t *` owned exclusively by this task, usually pointing to an object in the task's capture area or in `ctx`. `var` is optional and is a writable variable that receives the `cc_uintptr` result.
 
+The `cc_waiter_t` that `waiter` points to must survive suspension. It is recommended to keep it in the task's capture area or in `ctx`; it must not be a stack local. `CC_FUTURE_AWAIT` is a macro, and `waiter` is evaluated more than once, so do not pass an expression with side effects.
+
 Rules:
 
 - future is `done`: does not suspend and keeps running; writes the result into `var` when given.

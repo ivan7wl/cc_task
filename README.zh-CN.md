@@ -18,10 +18,9 @@ cc_task 给 C 语言带来 async/await 风格的协程和闭包。
 #include "cc_task.h"
 #include <stdio.h>
 
-int main(void)
+cc_task_t *task_b(int c) // c is captured and used as task state
 {
-    int c = 10; // task_b captures c and uses it as task state
-    cc_task_t *task_b = cc_task_new(CC_TASK(t)
+    cc_task_t *task = cc_task_new(CC_TASK(t)
     {
         CC_BEGIN(t);
         printf("B: c = %d\n", ++$(c));
@@ -30,18 +29,23 @@ int main(void)
         CC_END(t, c);
     });
 
+    c = 0; // modifying c does not change the copy captured by the task
+    return task;
+}
+
+int main(void)
+{
     cc_task_t *task_a = cc_task_new(CC_TASK(t)
     {
         CC_BEGIN(t);
         printf("A: await B ...\n");
 
         cc_uintptr code;
-        CC_AWAIT(t, task_b, code);
+        CC_AWAIT(t, task_b(10), code);
         printf("A: B end, code = %llu\n", (unsigned long long)code);
         CC_END(t);
     });
 
-    c = 0; // modifying c does not change the copy captured by task_b
     while (cc_task_resume(&task_a) != cc_tr_end);
     return 0;
 }
@@ -56,7 +60,7 @@ B: c = 12
 A: B end, code = 12
 ```
 
-这个例子里，协程 B 捕获变量 `c`，把当时的值复制进闭包，因此可以跨越 `CC_YIELD()` 继续使用；之后在外面把 `c` 改成 0，不会影响 B 里的副本。协程 A 通过 await 等待 B 结束，并取得 B 用 `CC_END(t, c)` 返回的值。
+这个例子里，`task_b()` 创建协程 B，B 捕获参数 `c`，把当时的值复制进闭包，因此可以跨越 `CC_YIELD()` 继续使用；创建任务之后再把 `c` 改成 0，不会影响 B 里的副本。协程 A 通过 await 等待 B 结束，并取得 B 用 `CC_END(t, c)` 返回的值。
 
 ## TCP echo server / client
 

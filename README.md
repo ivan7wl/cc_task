@@ -18,10 +18,9 @@ It suits high-performance, highly concurrent, distributed, event-driven, and emb
 #include "cc_task.h"
 #include <stdio.h>
 
-int main(void)
+cc_task_t *task_b(int c) // c is captured and used as task state
 {
-    int c = 10; // task_b captures c and uses it as task state
-    cc_task_t *task_b = cc_task_new(CC_TASK(t)
+    cc_task_t *task = cc_task_new(CC_TASK(t)
     {
         CC_BEGIN(t);
         printf("B: c = %d\n", ++$(c));
@@ -30,18 +29,23 @@ int main(void)
         CC_END(t, c);
     });
 
+    c = 0; // modifying c does not change the copy captured by the task
+    return task;
+}
+
+int main(void)
+{
     cc_task_t *task_a = cc_task_new(CC_TASK(t)
     {
         CC_BEGIN(t);
         printf("A: await B ...\n");
 
         cc_uintptr code;
-        CC_AWAIT(t, task_b, code);
+        CC_AWAIT(t, task_b(10), code);
         printf("A: B end, code = %llu\n", (unsigned long long)code);
         CC_END(t);
     });
 
-    c = 0; // modifying c does not change the copy captured by task_b
     while (cc_task_resume(&task_a) != cc_tr_end);
     return 0;
 }
@@ -56,7 +60,7 @@ B: c = 12
 A: B end, code = 12
 ```
 
-In this example, coroutine B captures variable `c` by copying its current value into a closure, so it can continue using `c` after `CC_YIELD()`. Setting `c` to 0 outside the coroutine later does not affect B's captured copy. Coroutine A awaits B's completion and obtains B's return value through `CC_END(t, c)`.
+In this example, `task_b()` creates coroutine B, which captures the parameter `c` by copying its current value into a closure, so it can continue using `c` after `CC_YIELD()`. Setting `c` to 0 after the task is created does not affect B's captured copy. Coroutine A awaits B's completion and obtains B's return value through `CC_END(t, c)`.
 
 ## TCP echo server / client
 

@@ -529,6 +529,8 @@ CC_FUTURE_AWAIT(t, future, waiter, var);
 
 无栈任务等待 `future`。`waiter` 是这个任务独占的 `cc_waiter_t *`，通常指向任务捕获区或 `ctx` 中的对象。`var` 可选，是接收 `cc_uintptr` 结果的可写变量。
 
+`waiter` 指向的 `cc_waiter_t` 必须能跨挂起存活，建议放在任务捕获区或 `ctx` 中，不能是栈上的局部变量。`CC_FUTURE_AWAIT` 是宏，`waiter` 会被多次求值，不要传入带副作用的表达式。
+
 执行规则：
 
 - future 为 `done`：不挂起，继续运行；指定 `var` 时写入结果。
