@@ -977,6 +977,60 @@ static void test_cancel_nested(void)
     expect_trace("wW");
 }
 
+static void test_cancel_parked_inner(void)
+{
+    reset_trace();
+    g_child = cc_tconv_new(abort_wait_body, CC_NULL, 0);
+    g_inner = cc_runner_new(g_child);
+    cc_task_t *outer = cc_runner_new(g_inner);
+    CHECK(g_child && g_inner && outer);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("w");
+
+    cc_runner_cancel(g_inner);
+    CHECK(cc_task_aborted(g_inner) == CC_FALSE && cc_task_aborted(g_child) == CC_TRUE);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("wW");
+}
+
+static void test_abort_parked_inner(void)
+{
+    reset_trace();
+    g_child = cc_tconv_new(abort_wait_body, CC_NULL, 0);
+    g_inner = cc_runner_new(g_child);
+    cc_task_t *outer = cc_runner_new(g_inner);
+    CHECK(g_child && g_inner && outer);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("w");
+
+    cc_task_abort(g_inner);
+    CHECK(cc_task_aborted(g_inner) == CC_TRUE && cc_task_aborted(g_child) == CC_TRUE);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("wW");
+}
+
+static void test_cancel_parked_ancestors(void)
+{
+    reset_trace();
+    g_child = cc_tconv_new(abort_wait_body, CC_NULL, 0);
+    g_inner = cc_runner_new(g_child);
+    cc_task_t *middle = cc_runner_new(g_inner);
+    cc_task_t *outer  = cc_runner_new(middle);
+    CHECK(g_child && g_inner && middle && outer);
+
+    cc_task_t *cur = outer;
+    CHECK(cc_task_resume(&cur) == cc_tr_wait && cur == outer);
+    expect_trace("w");
+
+    cc_runner_cancel(g_inner);
+    CHECK(cc_task_resume(&cur) == cc_tr_end && cur && !cc_task_current());
+    expect_trace("wW");
+}
+
 #if CC_CFG_TASK_STACKFUL
 static cc_tr_e runner_stack_body(cc_task_t *t, void *_, void *ctx)
 {
@@ -1684,6 +1738,9 @@ int main(void)
     test_cancel_running_wait();
     test_cancel_recovery();
     test_cancel_nested();
+    test_cancel_parked_inner();
+    test_abort_parked_inner();
+    test_cancel_parked_ancestors();
     test_exec_members();
     test_join_any_direct_resume();
     test_join_any_await_owner();

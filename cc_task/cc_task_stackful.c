@@ -261,6 +261,10 @@ static CC_NORETURN void _cc_tstack_exec(cc_task_t *t, cc_tconv_func func,
 
 cc_bool cc_tstack_is_running(const cc_task_t *t)
 {
+    if (CC_UNLIKELY(CHK && !cc_tstack_is_stackful(t)))
+    {
+        _cc_tstack_bug("cc_tstack: cc_tstack_is_running on a task that is not stackful");
+    }
     return CC_TSTACK((cc_task_t *)t)->running ? CC_TRUE : CC_FALSE;
 }
 

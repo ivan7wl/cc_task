@@ -436,9 +436,15 @@ void cc_runner_cancel(cc_task_t *runner)
     {
         node = _list_pop(&ctx->wait);
         node->flags |= node_flag_cancelled;
+        node->state  = run_state_ready; // unlinked; nested abort must not delete this node again
         cc_task_abort(node->task);
-        node->state = run_state_ready; // already hooked, must not go through _ready_push()
         cc_list_add_tail(&ctx->ready, node, link);
+    }
+
+    // parked on a parent wait queue: promote this runner and its ancestors, as cc_runner_add does
+    if (runner->ext && ((run_node_t *)runner->ext)->state == run_state_wait)
+    {
+        cc_runner_wake(runner, CC_NULL);
     }
 }
 
