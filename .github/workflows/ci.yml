@@ -288,10 +288,13 @@ jobs:
       - name: Install Clang and QEMU system mode
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang make qemu-system-arm socat
+          sudo apt-get install -y clang lld make qemu-system-arm socat
 
       - name: Run Thumb-1 execution checks in QEMU
-        run: make -C test thumb1-qemu OUT=out_dir/qemu_system
+        # The host ld.bfd has no armelf emulation, so link with lld.
+        run: |
+          make -C test thumb1-qemu OUT=out_dir/qemu_system \
+            CFLAGS='-std=gnu11 -O2 -g -Wall -Wextra -Werror -fblocks -fuse-ld=lld'
 
   cross:
     name: cross / ubuntu-latest
