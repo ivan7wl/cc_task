@@ -3,7 +3,7 @@
 #ifndef CC_TASK_H
 #define CC_TASK_H
 
-// cc_task version 0.5.0
+// cc_task version 0.6.0
 // https://github.com/ivan7wl/cc_task
 //
 // version history:
@@ -12,6 +12,7 @@
 // 0.3.0: cc_runner improve, support join-any
 // 0.4.0: add cc_future
 // 0.5.0: improve cc_future and cc_list
+// 0.6.0: cc_future and cc_runner are production ready now
 //
 // cc_task: symmetric coroutines
 // cc_task.h: tasks + closure (block) bodies
