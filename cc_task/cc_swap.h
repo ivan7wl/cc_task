@@ -501,9 +501,12 @@ static void *cc_swap_start(void **save CC_MAYBE_UNUSED, void *top CC_MAYBE_UNUSE
 {
     __asm__ __volatile__
     (
-        "ldr r4, [sp]\n"                        // fifth argument
-        "mov r12, r4\n"
+        // Thumb-1 LDR (immediate) only addresses r0-r7, so r4 is the scratch
+        // that loads the fifth stack argument. Save r4-r7/lr first: otherwise
+        // the caller's r4 is overwritten by arg before it is saved.
         "push {r4-r7, lr}\n"
+        "ldr r4, [sp, #20]\n"                   // fifth argument, above the pushed frame
+        "mov r12, r4\n"
         "mov r4, r8\n"
         "mov r5, r9\n"
         "mov r6, r10\n"

@@ -107,9 +107,9 @@ endif
 $(CHECK_BINS): $(SRC)/cc_config.h
 
 .DEFAULT_GOAL   :=  all
-.PHONY: all check cross clean
+.PHONY: all check cross thumb1 thumb1-qemu clean
 
-all: check cross
+all: check cross thumb1 thumb1-qemu
 
 check: $(CHECK_BINS)
 	@$(OUT)/cc_swap_check || { echo "[check] cc_swap FAILED"; exit 1; }
@@ -212,6 +212,19 @@ cross:
 		$(CC) $(CFG_FLAGS) $(CFLAGS) $(INC) --target=$$t -c $(TEST)/cc_swap_compile_check.c -o /dev/null || exit 1; \
 		echo "ok ($$($(CC) --target=$$t -E -dM -x c /dev/null | sed -n 's/.*__SIZEOF_POINTER__ /ptr=/p'))"; \
 	done
+
+# Thumb-1 codegen regression: cc_swap_start must save r4-r7/lr before using r4
+# as the scratch that loads the fifth stack argument. See cc_swap_thumb1_check.sh.
+thumb1:
+	@CFG_FLAGS="$(CFG_FLAGS)" CFLAGS="$(CFLAGS)" INC="$(INC)" OUT="$(OUT)" \
+		$(SHELL) $(TEST)/cc_swap_thumb1_check.sh
+
+# Thumb-1 execution regression under qemu-system-arm: boot a bare-metal program
+# that puts a live r4 across cc_swap_start and check it is preserved. See
+# cc_swap_thumb1_qemu.sh (skips when qemu-system-arm/socat are unavailable).
+thumb1-qemu:
+	@CFG_FLAGS="$(CFG_FLAGS)" CFLAGS="$(CFLAGS)" INC="$(INC)" OUT="$(OUT)" \
+		$(SHELL) $(TEST)/cc_swap_thumb1_qemu.sh
 
 $(OUT)/cc_types_check: $(TEST)/cc_types_check.c $(SRC)/cc_types.h $(SRC)/cc_lc.h
 	@mkdir -p $(OUT)
