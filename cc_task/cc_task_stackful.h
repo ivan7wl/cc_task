@@ -8,6 +8,7 @@
 #include "cc_helper.h"
 #include "cc_pp.h"
 #include "cc_types.h"
+#include "cc_port.h"
 #include "cc_future.h"
 
 #ifdef __cplusplus
@@ -88,8 +89,8 @@ cc_bool cc_tstack_await_task(cc_task_t *child, CC_OUT CC_NULLABLE cc_uintptr *va
 cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintptr *value);
 #endif
 
-// generic await, usage: cc_tstack_await(x[, value]), x can be task or future (if enabled);
-// the optional value defaults to CC_NULL when omitted.
+/** generic await, usage: cc_tstack_await(x[, value]), x can be task or future (if enabled);
+ *  the optional value defaults to CC_NULL when omitted. */
 #if CC_CFG_FUTURE
 #define cc_tstack_await(x, ...) _Generic((x),                                                       \
                                          cc_task_t *  : cc_tstack_await_task,                       \
@@ -117,6 +118,40 @@ CC_NORETURN void cc_tstack_exit(cc_uintptr ret);
 
 /** Evaluate op once; goto label on CC_FALSE. */
 #define cc_tstack_eh(op, label)         do if (CC_UNLIKELY(!(op))) { goto label; } while (0)
+
+//--------------------------------------------------------------------------------------------------------
+// defer cleanup
+
+#if CC_CFG_TASK_BLOCK
+
+typedef void (^cc_tdefer_func)(void);
+
+// link a defer block, used by cc_tstack_defer_push()
+cc_tdefer_func cc_tstack_defer_link(cc_blk_t *node);
+
+// pop a defer block and run
+void cc_tstack_defer_pop(cc_tdefer_func *node);
+
+// push a defer block
+CC_INLINE cc_tdefer_func cc_tstack_defer_push(cc_blk_t *buf, cc_tdefer_func blk)
+{
+    cc_blk_t *b = (cc_blk_t *)(const void *)blk;
+    // copy blk to buf if BLOCK_IS_GLOBAL
+    b = CC_UNLIKELY(b->flags & (1u << 28)) ? (cc_blk_t *)CC_PORT_MEMCPY(buf, b, sizeof(*b)) : b;
+    return cc_tstack_defer_link(b);
+}
+
+/** register a defer cleanup closure; example:
+ *      int fd = open(path, O_RDONLY);
+ *      CC_TSTACK_DEFER(close(fd)); // or CC_TSTACK_DEFER({ close(fd); });
+ *  - when this block scope exits, close(fd) runs automatically.
+ *  - cc_tstack_exit(ret) / exec: remaining defers on this task run in LIFO order.
+ */
+#define CC_TSTACK_DEFER(...)    cc_tdefer_func CC_CAT(_cc_tdefer_, __COUNTER__)                 \
+                                __attribute__((cleanup(cc_tstack_defer_pop))) =                 \
+                                    cc_tstack_defer_push(&(cc_blk_t){ 0 }, ^{ __VA_ARGS__; })
+
+#endif // CC_CFG_TASK_BLOCK
 
 //--------------------------------------------------------------------------------------------------------
 // debug

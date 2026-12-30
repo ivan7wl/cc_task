@@ -26,6 +26,9 @@ typedef struct _cc_tstack_t
 {
     void        *saved;         // saved context to swap
     cc_tconv_func fn;           // the original body invoke
+#if CC_CFG_TASK_BLOCK
+    cc_blk_t    *defers;        // LIFO head of CC_TSTACK_DEFER chain
+#endif
     cc_size      size;          // stack bytes, multiple of 16
     cc_bool      running;       // reject re-entry while this stack is live
 
@@ -36,7 +39,6 @@ typedef struct _cc_tstack_t
     };
 } cc_tstack_t;
 
-CC_STATIC_ASSERT(sizeof(cc_tstack_t) == 4 * CC_PTR_SIZE, "cc_tstack_t: 32 bytes on LP64, 16 on ILP32");
 CC_STATIC_ASSERT(CC_OFFSETOF(cc_tstack_t, stack) == sizeof(cc_tstack_t), "cc_tstack_t: stack");
 CC_STATIC_ASSERT(CC_OFFSETOF(cc_tstack_t, canary) == sizeof(cc_tstack_t), "cc_tstack_t: canary");
 CC_STATIC_ASSERT(CC_TSTACK_ALIGN_BASE >= CC_ALIGNOF(cc_task_t), "cc_tstack_t: base alignment");
@@ -74,6 +76,26 @@ static void _cc_tstack_check_sp(cc_tstack_t *ts, void *sp)
     CC_PORT_ASSERT(!CHK || ((cc_uintptr)sp >= (cc_uintptr)ts->stack &&
                             (cc_uintptr)sp < (cc_uintptr)(ts->stack + ts->size)));
 }
+
+#if CC_CFG_TASK_BLOCK
+
+static void _cc_tstack_drain_defers(cc_tstack_t *ts)
+{
+    while (ts->defers)
+    {
+        cc_blk_t *cur = ts->defers;
+        ts->defers = (cc_blk_t *)(void *)cur->isa; // pop first, never run twice
+        cc_tdefer_func blk = (cc_tdefer_func)(void *)cur;
+        blk();
+    }
+}
+
+#else
+static void _cc_tstack_drain_defers(cc_tstack_t *ts)
+{
+    CC_UNUSED(ts); // do nothing
+}
+#endif // CC_CFG_TASK_BLOCK
 
 //--------------------------------------------------------------------------------------------------------
 
@@ -185,8 +207,11 @@ static void _cc_tstack_mark(cc_tstack_t *ts)
 static void _cc_tstack_reset(cc_tstack_t *ts, cc_tconv_func func)
 {
     ts->saved   = CC_NULL;
-    ts->running = CC_FALSE;
     ts->fn      = func;
+#if CC_CFG_TASK_BLOCK
+    ts->defers  = CC_NULL;
+#endif
+    ts->running = CC_FALSE;
     _cc_tstack_mark(ts);
 }
 
@@ -246,6 +271,7 @@ static CC_NORETURN void _cc_tstack_exec(cc_task_t *t, cc_tconv_func func,
     void *owner = ts->saved;
     void *discard;
 
+    _cc_tstack_drain_defers(ts);
     _cc_tstack_reset(ts, func); // the stack top stays at ts->stack + ts->size
 
     t->flags &= cc_tf_retain | cc_tf_stackful; // preserve ownership and type, clear the old abort
@@ -526,6 +552,8 @@ CC_NORETURN void cc_tstack_exit(cc_uintptr ret)
     cc_task_t   *t  = cc_task_current();
     cc_tstack_t *ts = _cc_tstack_of(t);
 
+    _cc_tstack_drain_defers(ts);
+
     CC_PORT_SET_TASK_RET(ret);
     ts->running = CC_FALSE;
     cc_swap(&ts->saved, ts->saved, (void *)(cc_uintptr)cc_tr_end); // swap to saved (wrapper)
@@ -534,6 +562,37 @@ CC_NORETURN void cc_tstack_exit(cc_uintptr ret)
     CC_PORT_PANIC("cc_tstack_exit returned");
     __builtin_unreachable();
 }
+
+//--------------------------------------------------------------------------------------------------------
+
+#if CC_CFG_TASK_BLOCK
+
+cc_tdefer_func cc_tstack_defer_link(cc_blk_t *node)
+{
+    cc_tstack_t *ts = _cc_tstack_of(cc_task_current());
+    if (CC_UNLIKELY(CHK && (node->flags & (1 << 25))))  // __block / nested block capture
+    {
+        _cc_tstack_bug("cc_tstack_defer: unsupported block capture");
+    }
+
+    node->isa  = (void *)ts->defers; // link via block's isa
+    ts->defers = node;
+    return (cc_tdefer_func)(void *)node;
+}
+
+void cc_tstack_defer_pop(cc_tdefer_func *node)
+{
+    cc_tstack_t *ts = _cc_tstack_of(cc_task_current());
+    if (CC_UNLIKELY(CHK && ts->defers != (cc_blk_t *)(void *)(*node)))
+    {
+        _cc_tstack_bug("cc_tstack_defer: illegal defer pop");
+    }
+
+    ts->defers = (cc_blk_t *)ts->defers->isa; // pop head
+    (*node)();
+}
+
+#endif // CC_CFG_TASK_BLOCK
 
 //--------------------------------------------------------------------------------------------------------
 
