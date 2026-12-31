@@ -159,6 +159,37 @@ static void test_stack_block_init(void)
     CHECK(cc_task_ended(retained) == CC_TRUE);
 }
 
+
+static cc_uintptr s_defer_trace;
+
+static void test_stack_defer_init(void)
+{
+    static CC_ALIGN(16) cc_u8 mem[8192];
+    s_defer_trace = 0;
+    cc_task_func blk = CC_TASK(t)
+    {
+        CC_UNUSED(t, _);
+        int fd = 5;
+        CC_TSTACK_DEFER(s_defer_trace = s_defer_trace * 10 + (cc_uintptr)fd);
+        CC_TSTACK_DEFER(s_defer_trace = s_defer_trace * 10 + 3);
+        cc_tstack_exit(0x21);
+    };
+
+    cc_size size = cc_tstack_size(2048, blk);
+    CHECK(size != 0 && size <= sizeof(mem));
+    cc_task_t *retained = (size == 0) ? CC_NULL : cc_tstack_init(mem, size, blk);
+    cc_task_t *t = retained;
+    CHECK(retained);
+    if (!retained)
+    {
+        return;
+    }
+
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(s_defer_trace == 35 && cc_task_ret() == 0x21); // LIFO: 3 runs first, then 5 -> 3*10+5
+    CHECK(cc_task_ended(retained) == CC_TRUE);
+}
+
 #endif // CC_CFG_TASK_BLOCK
 #endif // CC_CFG_TASK_STACKFUL
 
@@ -280,6 +311,7 @@ int main(void)
     test_stack_conv_init();
 #if CC_CFG_TASK_BLOCK
     test_stack_block_init();
+    test_stack_defer_init();
 #endif
 #endif
 

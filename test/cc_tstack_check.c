@@ -1,6 +1,7 @@
 #include "cc_task.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #if CC_CFG_TASK_STACKFUL
 
@@ -1194,9 +1195,8 @@ static void test_init(void)
 
 static int s_blk;
 
-// cc_tstack_t is 32 bytes on LP64 and 16 on ILP32 (asserted in cc_task_stackful.c), the stack
-// and its bottom canary start right after it
-#define CB_SIZE     (4 * CC_PTR_SIZE)
+// canary starts right after the control block; derive control block bytes from
+// cc_tstack_size() instead of hardcoding a size here
 
 static void test_block(void)
 {
@@ -1211,7 +1211,8 @@ static void test_block(void)
         s_blk += seed;
         return cc_tr_end;
     };
-    cc_size     head = cc_tstack_size(16, blk);     // minimum task, including the 16 byte canary
+    cc_size     head    = cc_tstack_size(16, blk);  // minimum task, including the 16 byte canary
+    cc_size     cb_size = head - cc_task_size(blk) - 16 - 15; // control block bytes (stack 16 + max pad 15)
     cc_task_t  *t;
 
 #if CC_CFG_RUNTIME_CHK
@@ -1222,7 +1223,7 @@ static void test_block(void)
 #endif
     CHECK(head != 0);
     CHECK(head > cc_task_size(blk));                // a cc_task_t plus the control block
-    CHECK(head - cc_task_size(blk) < 64);           // 15 pad plus 32 block plus rounding
+    CHECK(cb_size >= 16 && cb_size <= 64 && cb_size % 16 == 0); // 16 byte aligned control block
     CHECK(cc_tstack_size(4096, blk) == head + 4096 - 16);
     CHECK(cc_tstack_size(17, blk) == head + 16);    // stack rounded up to 16
 
@@ -1241,7 +1242,7 @@ static void test_block(void)
     CHECK(cc_task_resume(&t) == cc_tr_yield);
     CHECK(s_blk == 7);
 
-    ((cc_u8 *)t)[cb_off(t) + CB_SIZE] = 0x5A;       // a deep stack eats the mark
+    ((cc_u8 *)t)[cb_off(t) + cb_size] = 0x5A;      // a deep stack eats the mark
     CHECK(cc_tstack_canary_hit(t) == CC_TRUE);
 
     CHECK(cc_task_resume(&t) == cc_tr_end);
@@ -1274,6 +1275,320 @@ static void test_block(void)
     CHECK(s_blk == 11);
 }
 
+
+//--------------------------------------------------------------------------------------------------------
+// CC_TSTACK_DEFER and unwind mode (closure blocks only)
+
+static char s_dtrace[64];
+static int  s_dn;
+
+static void dmark(char c)
+{
+    if (s_dn < (int)sizeof(s_dtrace) - 1)
+    {
+        s_dtrace[s_dn++] = c;
+        s_dtrace[s_dn] = 0;
+    }
+}
+
+static void dreset(void)
+{
+    s_dn = 0;
+    s_dtrace[0] = 0;
+}
+
+static void defer_exit_l3(void)
+{
+    CC_TSTACK_DEFER(dmark('d'));
+    int v = 7;
+    CC_TSTACK_DEFER(dmark(v == 7 ? 'e' : 'X')); // stack block capture
+    cc_tstack_exit(0x7777);
+}
+
+static void defer_exit_l2(void)
+{
+    CC_TSTACK_DEFER(dmark('c'));
+    defer_exit_l3();
+}
+
+static void defer_exec_helper(void)
+{
+    CC_TSTACK_DEFER(dmark('h'));
+    cc_tstack_exec(CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('n'));
+        return cc_tr_end;
+    });
+}
+
+#if CC_CFG_RUNTIME_CHK
+static cc_tr_e defer_dummy_conv(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    return cc_tr_end;
+}
+#endif // CC_CFG_RUNTIME_CHK
+
+static cc_tr_e defer_peer_plain(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    return cc_tr_yield;
+}
+
+static cc_tr_e defer_peer_stk(cc_task_t *t, void *_, void *ctx)
+{
+    CC_UNUSED(t, _, ctx);
+    cc_tstack_yield();
+    return cc_tr_end;
+}
+
+static void test_defer_scope(void)
+{
+    dreset();
+    cc_task_t *t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        int v = 1;
+        CC_TSTACK_DEFER(dmark(v == 1 ? 'a' : 'X')); // stack block, captures v=1 by value
+        v = 99;                                    // changing local afterwards does not affect capture
+        CC_TSTACK_DEFER(dmark('b'));               // non-capturing global block
+        {
+            CC_TSTACK_DEFER(dmark('c'));
+            dmark('1');
+        } // inner scope exit runs 'c' right here
+        dmark('2');
+        cc_tstack_yield();                         // suspend inside scope: defers must not run
+        dmark('y');
+        cc_tstack_wait();
+        dmark('w');
+        return cc_tr_end;                          // outer scope exit runs 'b' then 'a'
+    });
+
+    CHECK(t != CC_NULL);
+    if (!t)
+    {
+        return;
+    }
+    CHECK(cc_task_resume(&t) == cc_tr_yield);
+    CHECK(strcmp(s_dtrace, "1c2") == 0);
+    CHECK(cc_task_resume(&t) == cc_tr_wait);
+    CHECK(strcmp(s_dtrace, "1c2y") == 0);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "1c2ywba") == 0);
+}
+
+static void test_defer_exit_deep(void)
+{
+    dreset();
+    cc_task_t *t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('a'));
+        CC_TSTACK_DEFER(dmark('b'));
+        defer_exit_l2(); // skipped scopes do not unwind; cc_tstack_exit drains the chain LIFO
+        dmark('x');
+        return cc_tr_end;
+    });
+
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "edcba") == 0);
+    CHECK(cc_task_ret() == 0x7777);
+}
+
+static void test_defer_exec(void)
+{
+    dreset();
+    cc_task_t *t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('a'));
+        defer_exec_helper(); // exec drains [h, a] before replacing stack, then new body cleanup runs 'n'
+        dmark('x');
+        return cc_tr_end;
+    });
+
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "han") == 0);
+
+#if CC_CFG_RUNTIME_CHK
+    dreset();
+    t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('k'));
+        cc_tr_e rc = cc_tstack_conv_exec(defer_dummy_conv, CC_NULL, 0xFFFFu);
+        dmark(rc == cc_tr_error ? 'f' : 'E'); // failed exec must not run or clear pending defers
+        return cc_tr_end;
+    });
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "fk") == 0);
+#endif
+}
+
+static void test_defer_abort_default(void)
+{
+    // default unwind off: suspension returns CC_FALSE to body, defers run on return
+    dreset();
+    cc_task_t *t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('A'));
+        CC_TSTACK_DEFER(dmark('B'));
+        cc_bool ok = cc_tstack_wait();
+        dmark(ok ? 'X' : 'r');
+        return cc_tr_end;
+    });
+
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_wait);
+    cc_task_abort(t);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "rBA") == 0);
+}
+
+static void test_unwind_wait_and_yield(void)
+{
+    // getter/setter before start on retained task
+    static CC_ALIGN(16) cc_u8 mem[16384];
+    cc_task_func probe = CC_TASK(t) { CC_UNUSED(t, _); return cc_tr_end; };
+    cc_task_t *rt = cc_tstack_init(mem, sizeof(mem), probe);
+    CHECK(rt != CC_NULL);
+    if (!rt)
+    {
+        return;
+    }
+    CHECK(cc_tstack_get_unwind(rt) == CC_FALSE);
+    cc_tstack_set_unwind(rt, CC_TRUE);
+    CHECK(cc_tstack_get_unwind(rt) == CC_TRUE);
+    cc_tstack_set_unwind(rt, CC_FALSE);
+    CHECK(cc_tstack_get_unwind(rt) == CC_FALSE);
+
+    // unwind on: external abort at wait exits via cc_tstack_exit(0) without returning to body
+    dreset();
+    cc_task_t *t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        cc_tstack_set_unwind(t, CC_TRUE);
+        CC_TSTACK_DEFER(dmark('a'));
+        CC_TSTACK_DEFER(dmark('b'));
+        cc_tstack_wait();
+        dmark('x'); // unreachable
+        return cc_tr_end;
+    });
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_wait);
+    cc_task_abort(t);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "ba") == 0);
+    CHECK(cc_task_ret() == 0);
+
+    // also enable unwind from the owner while task is suspended at yield
+    dreset();
+    cc_task_t *k = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('k'));
+        cc_tstack_yield();
+        dmark('y'); // unreachable after external unwind enable + abort
+        return cc_tr_end;
+    });
+    CHECK(k != CC_NULL);
+    cc_task_t *cur = k;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    cc_tstack_set_unwind(k, CC_TRUE);
+    cc_task_abort(k);
+    cur = k;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "k") == 0 && cc_task_ret() == 0);
+}
+
+static void test_unwind_trans(void)
+{
+    // trans to stackless peer (owner path) with unwind on -> auto exit on abort
+    dreset();
+    cc_task_t *peer = plain_new(defer_peer_plain, CC_NULL, 0);
+    cc_task_t *src  = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        cc_tstack_set_unwind(t, CC_TRUE);
+        CC_TSTACK_DEFER(dmark('p'));
+        cc_tstack_trans(peer);
+        dmark('x');
+        return cc_tr_end;
+    });
+    CHECK(peer && src);
+    if (!peer || !src)
+    {
+        return;
+    }
+    cc_task_t *cur = src;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    cc_task_abort(src);
+    cur = src;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "p") == 0 && cc_task_ret() == 0);
+    cc_task_free(peer);
+
+    // direct trans to stackful target with default unwind off -> returns CC_FALSE to body
+    dreset();
+    static CC_ALIGN(16) cc_u8 tmem[16384];
+    cc_task_t *target = cc_tstack_conv_init(tmem, sizeof(tmem), defer_peer_stk, CC_NULL, 0);
+    cc_task_t *t2     = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        CC_TSTACK_DEFER(dmark('s'));
+        cc_bool ok = cc_tstack_trans(target);
+        dmark(ok ? 'X' : 'r');
+        return cc_tr_end;
+    });
+    CHECK(target && t2);
+    if (!target || !t2)
+    {
+        return;
+    }
+    cur = t2;
+    CHECK(cc_task_resume(&cur) == cc_tr_yield);
+    cc_task_abort(t2);
+    cur = t2;
+    CHECK(cc_task_resume(&cur) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "rs") == 0);
+}
+
+#if CC_CFG_FUTURE
+static void test_unwind_future(void)
+{
+    // future already aborted on entry
+    static cc_future_t f1 = { 0 };
+    cc_future_abort(&f1, CC_NULL, CC_NULL);
+    dreset();
+    cc_task_t *t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        cc_tstack_set_unwind(t, CC_TRUE);
+        CC_TSTACK_DEFER(dmark('F'));
+        cc_tstack_await_future(&f1, CC_NULL);
+        dmark('x');
+        return cc_tr_end;
+    });
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "F") == 0 && cc_task_ret() == 0);
+
+    // future pending: aborted while waiting, unlink waiter before unwind exit
+    static cc_future_t f2 = { 0 };
+    dreset();
+    t = cc_tstack_new(16384, CC_TASK(t) {
+        CC_UNUSED(t, _);
+        cc_tstack_set_unwind(t, CC_TRUE);
+        CC_TSTACK_DEFER(dmark('G'));
+        cc_tstack_await_future(&f2, CC_NULL);
+        dmark('y');
+        return cc_tr_end;
+    });
+    CHECK(t != CC_NULL);
+    CHECK(cc_task_resume(&t) == cc_tr_wait);
+    cc_task_abort(t);
+    CHECK(cc_task_resume(&t) == cc_tr_end);
+    CHECK(strcmp(s_dtrace, "G") == 0 && cc_task_ret() == 0);
+    // resolving now must not touch any dangling waiter on the abandoned stack
+    CHECK(cc_future_resolve(&f2, 0x77, cc_future_wake, CC_NULL) == CC_TRUE);
+    CHECK(cc_future_value(&f2) == 0x77);
+}
+#endif // CC_CFG_FUTURE
+
 #endif // CC_CFG_TASK_BLOCK
 
 //--------------------------------------------------------------------------------------------------------
@@ -1305,6 +1620,15 @@ int main(void)
     test_init();
 #if CC_CFG_TASK_BLOCK
     test_block();
+    test_defer_scope();
+    test_defer_exit_deep();
+    test_defer_exec();
+    test_defer_abort_default();
+    test_unwind_wait_and_yield();
+    test_unwind_trans();
+#if CC_CFG_FUTURE
+    test_unwind_future();
+#endif
 #endif
 
     if (s_fail != 0)
