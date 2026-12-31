@@ -31,6 +31,7 @@ typedef struct _cc_tstack_t
 #endif
     cc_size      size;          // stack bytes, multiple of 16
     cc_bool      running;       // reject re-entry while this stack is live
+    cc_bool      unwind;        // abort resume ends the task via cc_tstack_exit(0), used when defers valid
 
     union
     {
@@ -54,18 +55,9 @@ CC_STATIC_ASSERT(CC_TSTACK_ALIGN_BASE >= CC_ALIGNOF(cc_task_t), "cc_tstack_t: ba
 
 //--------------------------------------------------------------------------------------------------------
 
-static CC_NORETURN void _cc_tstack_bug(const char *what)
-{
-    CC_PORT_PANIC(what);
-    __builtin_unreachable();
-}
-
 static cc_tstack_t *_cc_tstack_of(cc_task_t *t)
 {
-    if (CC_UNLIKELY(CHK && !cc_tstack_is_stackful(t)))
-    {
-        _cc_tstack_bug("cc_tstack: the current task is not a stackful task");
-    }
+    CC_PORT_ASSERT(!CHK || cc_tstack_is_stackful(t));
     return CC_TSTACK(t);
 }
 
@@ -123,10 +115,7 @@ static cc_tr_e _cc_tstack_wrapper(cc_task_t *t, void *_, void *ctx)
     CC_UNUSED(_, ctx);
 
     cc_tstack_t *ts = CC_TSTACK(t);
-    if (CC_UNLIKELY(CHK && ts->running)) // resuming a task that is already on the cpu
-    {
-        _cc_tstack_bug("cc_tstack: resume a task that is already running");
-    }
+    CC_PORT_ASSERT(!CHK || !ts->running); // resuming a task that is already on the cpu
 
     if (CC_UNLIKELY(CHK && t->lc == CC_LC_DONE)) // ended: same answer as a stackless task
     {
@@ -212,6 +201,7 @@ static void _cc_tstack_reset(cc_tstack_t *ts, cc_tconv_func func)
     ts->defers  = CC_NULL;
 #endif
     ts->running = CC_FALSE;
+    ts->unwind  = CC_FALSE;
     _cc_tstack_mark(ts);
 }
 
@@ -287,10 +277,7 @@ static CC_NORETURN void _cc_tstack_exec(cc_task_t *t, cc_tconv_func func,
 
 cc_bool cc_tstack_is_running(const cc_task_t *t)
 {
-    if (CC_UNLIKELY(CHK && !cc_tstack_is_stackful(t)))
-    {
-        _cc_tstack_bug("cc_tstack: cc_tstack_is_running on a task that is not stackful");
-    }
+    CC_PORT_ASSERT(!CHK || cc_tstack_is_stackful(t));
     return CC_TSTACK((cc_task_t *)t)->running ? CC_TRUE : CC_FALSE;
 }
 
@@ -417,9 +404,22 @@ cc_tr_e cc_tstack_conv_exec(cc_tconv_func func, CC_NULLABLE const void *ctx, cc_
 
 //--------------------------------------------------------------------------------------------------------
 
+static cc_bool _cc_tstack_check_abort(cc_task_t *t, cc_bool auto_exit)
+{
+    if (CC_UNLIKELY(t->flags & cc_tf_abort))
+    {
+        if (auto_exit && CC_TSTACK(t)->unwind)
+        {
+            cc_tstack_exit(0); // run defers and exit, no return
+        }
+        return CC_FALSE;
+    }
+    return CC_TRUE;
+}
+
 // suspend t with code
 // return: CC_TRUE when resumed, CC_FALSE when aborted meanwhile
-static cc_bool _cc_tstack_suspend(cc_task_t *t, cc_tr_e code)
+static cc_bool _cc_tstack_suspend(cc_task_t *t, cc_tr_e code, cc_bool auto_exit)
 {
     cc_tstack_t *ts = _cc_tstack_of(t);
     CC_PORT_ASSERT(!CHK || ts->running);
@@ -429,17 +429,17 @@ static cc_bool _cc_tstack_suspend(cc_task_t *t, cc_tr_e code)
 
     // resume swap back; abort was marked on t before this resume
     ts->running = CC_TRUE;
-    return CC_UNLIKELY(t->flags & cc_tf_abort) ? CC_FALSE : CC_TRUE;
+    return _cc_tstack_check_abort(t, auto_exit);
 }
 
 cc_bool cc_tstack_yield(void)
 {
-    return _cc_tstack_suspend(cc_task_current(), cc_tr_yield);
+    return _cc_tstack_suspend(cc_task_current(), cc_tr_yield, CC_CFG_TASK_BLOCK); // unwind only when use defer
 }
 
 cc_bool cc_tstack_wait(void)
 {
-    return _cc_tstack_suspend(cc_task_current(), cc_tr_wait);
+    return _cc_tstack_suspend(cc_task_current(), cc_tr_wait, CC_CFG_TASK_BLOCK); // unwind only when use defer
 }
 
 // hand a target to our owner-side wrapper, this task stays parked here
@@ -450,7 +450,7 @@ static cc_bool _cc_tstack_trans_owner(cc_task_t *t, cc_tstack_t *from, cc_task_t
     cc_swap(&from->saved, from->saved, (void *)(cc_uintptr)cc_tr_trans);
 
     from->running = CC_TRUE; // the owner resumed this task again
-    return CC_UNLIKELY(t->flags & cc_tf_abort) ? CC_FALSE : CC_TRUE;
+    return _cc_tstack_check_abort(t, CC_CFG_TASK_BLOCK); // unwind only when use defer
 }
 
 // hand control to next, this task parked until resumed
@@ -465,15 +465,9 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     }
 
     cc_tstack_t *to = CC_TSTACK(next);
-    if (CC_UNLIKELY(CHK && to->running)) // transfer to itself / to a task on the cpu
-    {
-        _cc_tstack_bug("cc_tstack_trans: the target is running");
-    }
+    CC_PORT_ASSERT(!CHK || !to->running); // transfer to itself / to a task on the cpu
 
-    if (CC_UNLIKELY(CHK && next->lc == CC_LC_DONE)) // a finished task has no live stack to jump into
-    {
-        _cc_tstack_bug("cc_tstack_trans: the target has finished");
-    }
+    CC_PORT_ASSERT(!CHK || next->lc != CC_LC_DONE); // a finished task has no live stack to jump into
 
     void *sp = to->saved; // the target's resume point, read before overwriting
     if (CC_UNLIKELY(next->lc == CC_LC_ABORT && !sp))
@@ -495,7 +489,7 @@ cc_bool cc_tstack_trans(cc_task_t *next)
     else cc_swap_start(&from->saved, to->stack + to->size, to->size, _cc_tstack_entry, next);
 
     from->running = CC_TRUE; // the owner resumed this task again or trans to this task
-    return CC_UNLIKELY(t->flags & cc_tf_abort) ? CC_FALSE : CC_TRUE;
+    return _cc_tstack_check_abort(t, CC_CFG_TASK_BLOCK); // unwind only when use defer
 }
 
 cc_bool cc_tstack_await_task(cc_task_t *child, CC_OUT CC_NULLABLE cc_uintptr *value)
@@ -519,7 +513,7 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
     if (CC_UNLIKELY(cc_future_aborted(future)))
     {
         cc_task_abort(task);
-        return CC_FALSE;
+        return _cc_tstack_check_abort(task, CC_CFG_TASK_BLOCK); // no waiter linked yet
     }
 
     if (cc_future_ready(future))
@@ -533,10 +527,10 @@ cc_bool cc_tstack_await_future(cc_future_t *future, CC_OUT CC_NULLABLE cc_uintpt
 
     while (waiter.task != CC_NULL)
     {
-        if (CC_UNLIKELY(!cc_tstack_wait()))
+        if (CC_UNLIKELY(!_cc_tstack_suspend(task, cc_tr_wait, CC_FALSE)))
         {
             cc_future_unlink(&waiter); // future or self aborted
-            return CC_FALSE;
+            return _cc_tstack_check_abort(task, CC_CFG_TASK_BLOCK); // check unwind after unlink
         }
     }
 
@@ -570,10 +564,7 @@ CC_NORETURN void cc_tstack_exit(cc_uintptr ret)
 cc_tdefer_func cc_tstack_defer_link(cc_blk_t *node)
 {
     cc_tstack_t *ts = _cc_tstack_of(cc_task_current());
-    if (CC_UNLIKELY(CHK && (node->flags & (1 << 25))))  // __block / nested block capture
-    {
-        _cc_tstack_bug("cc_tstack_defer: unsupported block capture");
-    }
+    CC_PORT_ASSERT(!CHK || !(node->flags & (1 << 25))); // no __block or nested block capture
 
     node->isa  = (void *)ts->defers; // link via block's isa
     ts->defers = node;
@@ -583,13 +574,22 @@ cc_tdefer_func cc_tstack_defer_link(cc_blk_t *node)
 void cc_tstack_defer_pop(cc_tdefer_func *node)
 {
     cc_tstack_t *ts = _cc_tstack_of(cc_task_current());
-    if (CC_UNLIKELY(CHK && ts->defers != (cc_blk_t *)(void *)(*node)))
-    {
-        _cc_tstack_bug("cc_tstack_defer: illegal defer pop");
-    }
+    CC_PORT_ASSERT(!CHK || ts->defers == (cc_blk_t *)(void *)(*node));
 
     ts->defers = (cc_blk_t *)ts->defers->isa; // pop head
     (*node)();
+}
+
+void cc_tstack_set_unwind(cc_task_t *t, cc_bool unwind)
+{
+    CC_PORT_ASSERT(!CHK || cc_tstack_is_stackful(t));
+    CC_TSTACK(t)->unwind = unwind;
+}
+
+cc_bool cc_tstack_get_unwind(const cc_task_t *t)
+{
+    CC_PORT_ASSERT(!CHK || cc_tstack_is_stackful(t));
+    return CC_TSTACK((cc_task_t *)t)->unwind ? CC_TRUE : CC_FALSE;
 }
 
 #endif // CC_CFG_TASK_BLOCK

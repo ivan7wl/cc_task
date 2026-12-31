@@ -141,6 +141,14 @@ CC_INLINE cc_tdefer_func cc_tstack_defer_push(cc_blk_t *buf, cc_tdefer_func blk)
     return cc_tstack_defer_link(b);
 }
 
+/** Set the unwind mode:
+ *  - CC_FALSE (default): an aborted task returns CC_FALSE on resume points (e.g. cc_tstack_wait());
+ *  - CC_TRUE: an aborted task exits and runs defer cleanups, without returning on resume points. */
+void cc_tstack_set_unwind(cc_task_t *t, cc_bool unwind);
+
+/** Get the unwind mode. */
+cc_bool cc_tstack_get_unwind(const cc_task_t *t);
+
 /** register a defer cleanup closure; example:
  *      int fd = open(path, O_RDONLY);
  *      CC_TSTACK_DEFER(close(fd)); // or CC_TSTACK_DEFER({ close(fd); });
